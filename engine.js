@@ -1,0 +1,422 @@
+// Pure planning logic: no DOM, no network. Everything works on one plain "state" object.
+
+export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const COLORS = ['#2e6fbd', '#8a4fbf', '#1a8a6a', '#0f766e', '#c2410c', '#b45309', '#be185d', '#9d174d', '#475467', '#4d7c0f'];
+
+export function iso(d) {
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+export function todayISO() { return iso(new Date()); }
+export function parseISO(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+export function addDays(s, n) { const d = parseISO(s); d.setDate(d.getDate() + n); return iso(d); }
+export function weekday(s) { return parseISO(s).getDay(); }
+export function fmtDate(s, long = false) {
+  return parseISO(s).toLocaleDateString('en-CA', long
+    ? { weekday: 'long', month: 'long', day: 'numeric' }
+    : { weekday: 'short', month: 'short', day: 'numeric' });
+}
+export function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
+
+export function defaultState() {
+  const classes = [
+    ['Math', '8A'], ['Language', '8A'], ['Science', '8A'], ['Science', '8B'],
+    ['Phys Ed', '8A'], ['Phys Ed', '8B'], ['Drama/Dance', '8A'], ['Drama/Dance', '8B'],
+  ].map(([subject, section], i) => ({ id: 'c' + i, subject, section, color: COLORS[i], order: [] }));
+  return {
+    v: 1, updatedAt: 0,
+    classes, units: {}, lessons: {},
+    timetable: { 1: [], 2: [], 3: [], 4: [], 5: [] }, // weekday or cycle day -> [{id,time,classId|null,label}]
+    cycle: { on: false, length: 5, anchorDate: null, anchorDay: 1 }, // Day 1-5 rotation instead of Mon-Fri
+    sheet: { url: '', tabs: '', lastSync: 0, lastError: '' }, // live lesson list from a Google Sheet
+    noSchool: [], // [{date,label}]
+    overrides: {}, // date -> {blockId: classId | ''}
+    log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
+    anchors: [], // [{id,classId,date,label,lastLessonId,review}]
+    supply: { notes: '', shareId: null, live: false, days: 3 },
+  };
+}
+
+export function className(st, id) {
+  const c = st.classes.find(c => c.id === id);
+  return c ? `${c.subject} ${c.section}` : '—';
+}
+export function getClass(st, id) { return st.classes.find(c => c.id === id); }
+
+export function noSchoolLabel(st, date) {
+  const wd = weekday(date);
+  if (wd === 0 || wd === 6) return 'Weekend';
+  const n = st.noSchool.find(x => x.date === date || (x.to && x.date <= date && date <= x.to));
+  return n ? (n.label || 'No school') : null;
+}
+
+// Which timetable day a date uses: weekday 1-5, or Day 1..N in a rotating cycle. null = no school.
+export function dayKey(st, date) {
+  if (noSchoolLabel(st, date)) return null;
+  const cy = st.cycle;
+  if (!cy?.on || !cy.anchorDate) return weekday(date);
+  const L = Number(cy.length) || 5;
+  let k = 0;
+  if (date >= cy.anchorDate) {
+    for (let d = cy.anchorDate; d < date; d = addDays(d, 1)) if (!noSchoolLabel(st, d)) k++;
+  } else {
+    for (let d = date; d < cy.anchorDate; d = addDays(d, 1)) if (!noSchoolLabel(st, d)) k--;
+  }
+  return ((((Number(cy.anchorDay) - 1 + k) % L) + L) % L) + 1;
+}
+export function dayName(st, key) { return st.cycle?.on ? `Day ${key}` : WEEKDAYS[key]; }
+
+export function blocksFor(st, date) {
+  const key = dayKey(st, date);
+  if (key == null) return [];
+  const base = st.timetable[key] || [];
+  const ov = st.overrides[date] || {};
+  return base.map(b => (b.id in ov) ? { ...b, classId: ov[b.id] || null, changed: true, label: ov[b.id] ? b.label : (b.classId ? 'No lesson (changed for this day)' : b.label) } : b);
+}
+
+// Simulate the plan forward from `today`.
+// Returns days[date] = [{block, classId, lessonId, result}] and when[lessonId] = date.
+export function plan(st, today, horizon = 200) {
+  const queues = {};
+  const when = {};
+  for (const c of st.classes) {
+    queues[c.id] = c.order.filter(id => st.lessons[id] && !st.lessons[id].done);
+    for (const id of c.order) if (st.lessons[id]?.done) when[id] = st.lessons[id].done;
+  }
+  const days = {};
+  let d = today;
+  for (let i = 0; i < horizon; i++, d = addDays(d, 1)) {
+    const blocks = blocksFor(st, d);
+    if (!blocks.length) continue;
+    const log = i === 0 ? (st.log[d] || {}) : {};
+    const used = new Set();
+    for (const b of blocks) { const e = log[b.id]; if (e && b.classId && st.lessons[e.l]) used.add(e.l); }
+    const out = [];
+    for (const b of blocks) {
+      if (!b.classId) { out.push({ block: b }); continue; }
+      const e = log[b.id];
+      if (e && st.lessons[e.l]) {
+        out.push({ block: b, classId: b.classId, lessonId: e.l, result: e.r });
+        if (e.r === 'done') when[e.l] = d;
+        continue;
+      }
+      const q = queues[b.classId] || [];
+      const idx = q.findIndex(id => !used.has(id));
+      if (idx < 0) { out.push({ block: b, classId: b.classId, lessonId: null }); continue; }
+      const id = q.splice(idx, 1)[0];
+      used.add(id);
+      if (!when[id]) when[id] = d;
+      out.push({ block: b, classId: b.classId, lessonId: id });
+    }
+    days[d] = out;
+  }
+  return { days, when };
+}
+
+// What happened on a past date, from the log.
+export function pastDay(st, date) {
+  const log = st.log[date] || {};
+  return blocksFor(st, date).map(b => {
+    const e = log[b.id];
+    return { block: b, classId: b.classId, lessonId: e && st.lessons[e.l] ? e.l : null, result: e?.r || (b.classId ? 'unrecorded' : undefined) };
+  });
+}
+
+export function nextSchoolDays(st, from, n, includeFrom = false) {
+  const out = []; let d = includeFrom ? from : addDays(from, 1);
+  for (let i = 0; i < 120 && out.length < n; i++, d = addDays(d, 1)) if (blocksFor(st, d).length) out.push(d);
+  return out;
+}
+
+export function anchorStatus(st, a, today, pl) {
+  const cls = getClass(st, a.classId);
+  const blockDates = [];
+  for (let d = today; d < a.date; d = addDays(d, 1)) {
+    for (const e of pl.days[d] || []) {
+      if (e.classId !== a.classId) continue;
+      if (d === today && e.result) continue; // already used today
+      blockDates.push(d);
+    }
+  }
+  const avail = blockDates.length;
+  let needed = 0;
+  if (cls) {
+    const idx = a.lastLessonId ? cls.order.indexOf(a.lastLessonId) : -1;
+    const upto = idx >= 0 ? cls.order.slice(0, idx + 1) : [];
+    needed = upto.filter(id => st.lessons[id] && !st.lessons[id].done).length;
+  }
+  const review = Number(a.review) || 0;
+  const spare = avail - needed - review;
+  const endIdx = avail - review - 1;
+  return {
+    avail, needed, review, spare,
+    endBy: endIdx >= 0 ? blockDates[endIdx] : null,
+    projected: a.lastLessonId ? pl.when[a.lastLessonId] || null : null,
+    past: a.date < today,
+    daysAway: Math.round((parseISO(a.date) - parseISO(today)) / 86400000),
+  };
+}
+
+// ---------- editing the order ----------
+export function removeFromOrder(st, id) {
+  for (const c of st.classes) { const i = c.order.indexOf(id); if (i >= 0) c.order.splice(i, 1); }
+}
+export function moveLesson(st, classId, id, newIndex) {
+  const c = getClass(st, classId); const i = c.order.indexOf(id); if (i < 0) return;
+  c.order.splice(i, 1);
+  c.order.splice(Math.max(0, Math.min(newIndex, c.order.length)), 0, id);
+}
+export function swapLessons(st, classId, a, b) {
+  const c = getClass(st, classId); const i = c.order.indexOf(a), j = c.order.indexOf(b);
+  if (i < 0 || j < 0) return; c.order[i] = b; c.order[j] = a;
+}
+export function newLesson(st, classId, data, index) {
+  const c = getClass(st, classId);
+  const l = { id: uid(), classId, unitId: data.unitId || null, title: data.title || 'Untitled lesson', note: data.note || '',
+    details: data.details || '', links: (data.links || []).map(x => ({ ...x })), done: null, extra: !!data.extra };
+  st.lessons[l.id] = l;
+  const at = index == null ? c.order.length : Math.max(0, Math.min(index, c.order.length));
+  c.order.splice(at, 0, l.id);
+  return l;
+}
+export function deleteLesson(st, id) {
+  removeFromOrder(st, id); delete st.lessons[id];
+  for (const a of st.anchors) if (a.lastLessonId === id) a.lastLessonId = null;
+}
+// Index of the first lesson not done (where "next" imports go).
+export function firstPendingIndex(st, classId) {
+  const c = getClass(st, classId); const i = c.order.findIndex(id => !st.lessons[id]?.done);
+  return i < 0 ? c.order.length : i;
+}
+// Contiguous unit segments in a class's order.
+export function segments(st, classId) {
+  const c = getClass(st, classId); const segs = [];
+  c.order.forEach((id, i) => {
+    const u = st.lessons[id]?.unitId || null; const last = segs[segs.length - 1];
+    if (last && last.unitId === u) last.ids.push(id); else segs.push({ unitId: u, start: i, ids: [id] });
+  });
+  return segs;
+}
+export function moveSegment(st, classId, segIndex, dir) {
+  const c = getClass(st, classId); const segs = segments(st, classId);
+  const j = segIndex + dir; if (j < 0 || j >= segs.length) return;
+  [segs[segIndex], segs[j]] = [segs[j], segs[segIndex]];
+  c.order = segs.flatMap(s => s.ids);
+}
+export function copyLessonsTo(st, ids, toClassId, unitTitle, index) {
+  let unitId = null;
+  if (unitTitle) { unitId = uid(); st.units[unitId] = { id: unitId, title: unitTitle, classId: toClassId }; }
+  let at = index;
+  return ids.map(id => {
+    const src = st.lessons[id];
+    const l = newLesson(st, toClassId, { ...src, unitId }, at);
+    if (at != null) at++;
+    return l;
+  });
+}
+
+// ---------- marking ----------
+export function mark(st, date, blockId, lessonId, result) {
+  const log = st.log[date] || (st.log[date] = {});
+  const prev = log[blockId];
+  if (prev && prev.l !== lessonId && st.lessons[prev.l]?.done === date && prev.r === 'done') st.lessons[prev.l].done = null;
+  if (!result || (prev && prev.l === lessonId && prev.r === result)) {
+    delete log[blockId];
+    if (st.lessons[lessonId]?.done === date) st.lessons[lessonId].done = null;
+    if (!Object.keys(log).length) delete st.log[date];
+    return null;
+  }
+  log[blockId] = { l: lessonId, r: result };
+  if (st.lessons[lessonId]) st.lessons[lessonId].done = result === 'done' ? date : null;
+  return result;
+}
+
+// ---------- import parsing ----------
+const URL_RE = /https?:\/\/[^\s<>"'|)\]]+/g;
+const MD_LINK_RE = /\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g;
+
+export function linkLabel(url) {
+  try {
+    const u = new URL(url);
+    if (u.hostname === 'docs.google.com') {
+      if (u.pathname.startsWith('/document')) return 'Doc';
+      if (u.pathname.startsWith('/presentation')) return 'Slides';
+      if (u.pathname.startsWith('/spreadsheets')) return 'Sheet';
+      if (u.pathname.startsWith('/forms')) return 'Form';
+      if (u.pathname.startsWith('/drawings')) return 'Drawing';
+    }
+    if (u.hostname === 'forms.gle') return 'Form';
+    if (u.hostname === 'drive.google.com') return u.pathname.includes('/folders/') ? 'Folder' : 'Drive file';
+    if (u.hostname.includes('youtube.com') || u.hostname === 'youtu.be') return 'Video';
+    if (u.hostname === 'classroom.google.com') return 'Classroom';
+    return u.hostname.replace(/^www\./, '');
+  } catch { return 'Link'; }
+}
+
+export function safeUrl(url) {
+  try { const u = new URL(url.trim()); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : null; } catch { return null; }
+}
+
+// Pull links out of one cell. Returns {text, links}.
+export function extractLinks(cell) {
+  const links = [];
+  let text = cell.replace(MD_LINK_RE, (_, label, url) => {
+    const u = safeUrl(url); if (u) links.push({ label: label.trim() && !/^https?:/.test(label.trim()) ? label.trim() : linkLabel(u), url: u });
+    return '';
+  });
+  text = text.replace(URL_RE, url => { const u = safeUrl(url.replace(/[.,;]+$/, '')); if (u) links.push({ label: linkLabel(u), url: u }); return ''; });
+  // A cell that only had link words left (e.g. "Slides:"), clean up separators.
+  text = text.replace(/\s+/g, ' ').replace(/^[\s,;:–-]+|[\s,;:–-]+$/g, '').trim();
+  return { text, links };
+}
+
+export function splitRow(line) {
+  if (line.includes('\t')) return line.split('\t');
+  return line.split('|');
+}
+
+export function parseCSV(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+const HEADER_RE = /^(lesson|lessons|title|lesson title|#|no\.?|day)$/i;
+
+export function rowsToLessons(rows) {
+  const out = [];
+  for (const cells of rows) {
+    const parts = cells.map(c => extractLinks(String(c || '')));
+    const texts = parts.map(p => p.text).filter(Boolean);
+    const links = parts.flatMap(p => p.links);
+    // Drop a leading cell that is only a number ("1", "Lesson 3").
+    while (texts.length > 1 && /^(lesson\s*)?\d+[.):]?$/i.test(texts[0])) texts.shift();
+    if (!texts.length && !links.length) continue;
+    let title = (texts[0] || '').replace(/^(lesson\s*)?\d+\s*[.):–-]\s*/i, '').replace(/^[-*•]\s*/, '').trim();
+    if (!title && links.length) title = links[0].label;
+    if (HEADER_RE.test(title) && !links.length) continue;
+    out.push({ title, note: texts[1] || '', details: texts.slice(2).join('\n'), links });
+  }
+  return out;
+}
+
+export function parseLessonText(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).filter(l => !l.startsWith('#'));
+  return rowsToLessons(lines.map(splitRow));
+}
+
+// ---------- keeping a unit or class in step with a changed source (Sheet or re-pasted unit) ----------
+export const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function hash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0; return h.toString(36); }
+
+export function unitFor(st, classId, title) {
+  if (!title) return null;
+  const u = Object.values(st.units).find(u => u.classId === classId && norm(u.title) === norm(title));
+  if (u) return u.id;
+  const id = 'u' + hash(classId + '|' + norm(title));
+  st.units[id] = { id, title, classId };
+  return id;
+}
+
+// rows: ordered [{unit, title, note, details, links}]. oldIds: the lessons being replaced (in order).
+// Lessons are matched by a key (unit + title + repeat number). Matched lessons keep their id and progress.
+// Lessons added in the app (no key) stay right after the lesson they followed.
+// Returns the new ordered id list. Keyed lessons that vanished are deleted unless already done.
+export function mergeRows(st, classId, oldIds, rows, prefix) {
+  const seen = {};
+  const keyed = rows.map(r => {
+    const base = norm(r.unit) + '|' + norm(r.title);
+    seen[base] = (seen[base] || 0) + 1;
+    return { r, key: prefix + ':' + base + '#' + seen[base] };
+  });
+  const newKeys = new Set(keyed.map(k => k.key));
+  const byKey = {};
+  const mine = l => !!l?.srcKey && l.srcKey.startsWith(prefix + ':');
+  for (const id of oldIds) { const l = st.lessons[id]; if (mine(l)) byKey[l.srcKey] = l; }
+  // Extras ride along after the last surviving keyed lesson before them.
+  const attach = new Map(); let last = null; const keptDone = [];
+  for (const id of oldIds) {
+    const l = st.lessons[id]; if (!l) continue;
+    if (mine(l) && newKeys.has(l.srcKey)) { last = l.srcKey; continue; }
+    if (mine(l)) { if (l.done) keptDone.push(id); else deleteLesson(st, id); continue; }
+    if (!attach.has(last)) attach.set(last, []);
+    attach.get(last).push(id);
+  }
+  const out = [...keptDone, ...(attach.get(null) || [])];
+  for (const { r, key } of keyed) {
+    let l = byKey[key];
+    if (!l) {
+      const id = 's' + hash(classId + '|' + key);
+      l = st.lessons[id] || { id, classId, done: null, extra: false };
+      st.lessons[id] = l;
+    }
+    Object.assign(l, { classId, srcKey: key, unitId: unitFor(st, classId, r.unit), title: r.title, note: r.note || '', details: r.details || '', links: r.links || [] });
+    out.push(l.id, ...(attach.get(key) || []));
+  }
+  return out;
+}
+
+// ---------- Google Sheet rows ----------
+const COLS = {
+  class: /^(class|subject|course)$/, unit: /^unit/, title: /^(lesson|title|topic|lesson title)$/,
+  note: /^(short note|note|notes|summary|what)$/, details: /^(instructions|full instructions|details|description|plan)$/,
+  links: /^(links?|files?|resources?|materials?)$/,
+};
+export function parseLinksCell(text) {
+  const links = [];
+  for (const line of String(text || '').split(/\n/)) {
+    if (/\]\(https?:/.test(line)) /* [label](url) style */ { links.push(...extractLinks(line).links); continue; }
+    let prev = 0;
+    for (const m of line.matchAll(URL_RE)) {
+      const u = safeUrl(m[0].replace(/[.,;]+$/, ''));
+      const label = line.slice(prev, m.index).replace(/^[\s,;•|-]+|[\s:–-]+$/g, '').trim();
+      prev = m.index + m[0].length;
+      if (u) links.push({ label: label || linkLabel(u), url: u });
+    }
+  }
+  return links;
+}
+export function classesMatching(st, text) {
+  const t = norm(text); if (!t) return [];
+  const exact = st.classes.filter(c => norm(c.subject + ' ' + c.section) === t);
+  if (exact.length) return exact.map(c => c.id);
+  // "Science" (both sections), "Science 8A 8B", "Drama/Dance 8B"
+  return st.classes.filter(c => {
+    const subj = norm(c.subject);
+    if (!(t.startsWith(subj) || subj.startsWith(t.split(' ')[0]))) return false;
+    const rest = t.slice(t.startsWith(subj) ? subj.length : t.split(' ')[0].length).trim();
+    return !rest || rest.split(' ').includes(norm(c.section));
+  }).map(c => c.id);
+}
+// table: array of rows (arrays of cells), first row is the header. Returns {byClass: {classId: rows[]}, problems: []}
+export function sheetRows(st, table, defaultClass) {
+  const problems = [];
+  const hi = table.findIndex(r => r.some(c => COLS.title.test(norm(c))));
+  if (hi < 0) return { byClass: {}, problems: ['No “Lesson” column header found.'] };
+  const head = table[hi].map(c => norm(c));
+  const col = {}; for (const k in COLS) col[k] = head.findIndex(h => COLS[k].test(h));
+  const byClass = {}; let unit = '';
+  for (const r of table.slice(hi + 1)) {
+    const get = k => col[k] >= 0 ? String(r[col[k]] ?? '').trim() : '';
+    const title = get('title'); if (get('unit')) unit = get('unit');
+    if (!title) continue;
+    const cls = get('class') || defaultClass || '';
+    const ids = classesMatching(st, cls);
+    if (!ids.length) { if (!problems.includes(cls)) problems.push(cls ? `No class called “${cls}”` : 'Rows without a Class'); continue; }
+    const row = { unit, title, note: get('note'), details: get('details'), links: parseLinksCell(get('links')) };
+    for (const id of ids) (byClass[id] ||= []).push(row);
+  }
+  return { byClass, problems };
+}

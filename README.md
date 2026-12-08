@@ -1,0 +1,54 @@
+# Day Plans
+
+A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught at the end of the day, and it lines up the next lessons for every class on its own.
+
+- **Today**: each block from your timetable with its next lesson, links and a Done / Not done button. Not done lessons come back next class. Every class moves on its own.
+- **Next 3 days**: what's coming, by subject or by day.
+- **Plans**: each class's lesson list with projected dates, date anchors ("Dec 16 unit test") that show whether you're on track and when teaching must stop for review, insert extra lessons, reorder, swap, copy to the other section.
+- **Supply link**: a read-only page with the short plan and an expand button for full instructions and files. No student names or personal info anywhere.
+- **Day 1–5 cycle**: the timetable follows the board's rotating days and skips PA days and holidays.
+
+Everything is plain files (no build step). It never connects to a board Google account.
+
+## 1. Put it online (GitHub Pages, free)
+
+1. On GitHub, tap **+ → New repository**. Name it `dayplans`, choose **Public**, and tap **Create repository**. (Free GitHub Pages needs a public repository. Only the app's code goes here, never your plans.)
+2. On the new repository's page, tap **uploading an existing file**, drag in every file from the app folder (unzipped), and tap **Commit changes**.
+3. Go to **Settings → Pages**. Under *Build and deployment*, pick **Deploy from a branch**, branch **main**, folder **/ (root)**, then **Save**. After a minute the app is at `https://<your-github-username>.github.io/dayplans/`.
+4. On your phone, open that address and choose **Add to Home Screen**.
+
+## 2. Load your starting setup
+
+In the app: **Setup → Backup → Restore backup**, and choose `day-plans-starter.json`. That loads your Day 1–5 timetable, PA days and breaks, and the math units, starting at Simple interest Day 2.
+
+## 3. Keep lesson plans live in a Google Sheet (personal account)
+
+1. In your **personal** Google Drive, upload `Lesson Plans (starter Sheet).xlsx`, open it, and choose **File → Save as Google Sheets**.
+2. Tap **Share → General access → Anyone with the link → Viewer**, and copy the link.
+3. In the app: **Setup → Live lesson plans from Google Sheets**, paste the link, and set the tabs to `Math, Language, Science, Phys Ed, Drama`.
+
+From then on the app reads the Sheet each time it opens (or tap **↻ Sheet**). Add, change or reorder rows in the Sheet and the app follows. Your ticks, and extra lessons you insert in the app, are kept.
+
+Sheet columns: **Class** (`Math 8A`, or `Science` for both 8A and 8B), **Unit**, **Lesson**, **Note**, **Instructions**, **Links** (one per line, like `Slides: https://…`). If a lesson's title or unit changes, the app treats it as a new lesson, so retick it if needed.
+
+Anyone with the Sheet link can read it, so keep it to lesson plans only, no student info.
+
+## 4. Sync phone and laptop (optional, free)
+
+Without this step, each device keeps its own ticks. To sync them:
+
+1. Go to <https://console.firebase.google.com> with your **personal** Gmail, **Create a project** (any name, Analytics off).
+2. **Build → Authentication → Get started → Email/Password → Enable**.
+3. **Authentication → Settings → Authorized domains → Add domain**: `<your-github-username>.github.io`.
+4. **Build → Firestore Database → Create database** (Standard edition, production mode, a Canadian region such as `northamerica-northeast2` (Toronto)).
+5. In Firestore, open the **Rules** tab, replace everything with the contents of `firestore.rules` from this repository, and **Publish**.
+6. **Project settings (⚙) → Your apps → Web (</>)**, register an app, and copy the `firebaseConfig` values into `config.js` in this repository (edit it on GitHub with the pencil icon).
+7. In the app, **Setup → Sync → Create account** on one device, then **Sign in** on the other.
+
+The free Spark plan is far more than one teacher needs.
+
+## Privacy
+
+- No student names or personal information go in the app, the Sheet or supply links.
+- The app stores only lesson text and links. Links still need whatever sign-in the file needs.
+- Supply links made without sync carry the plan inside the link itself. With sync on, you can keep one live link that updates itself.

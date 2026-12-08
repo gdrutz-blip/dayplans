@@ -1,0 +1,839 @@
+import * as E from './engine.js';
+import * as S from './sync.js';
+import { fetchSheet } from './sheets.js';
+
+const LS_KEY = 'dayplans.v1';
+const EARLIER = '2000-01-01'; // "done before I started using the app"
+const $ = sel => document.querySelector(sel);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let st = loadLocal();
+const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'class', setupDay: 1, open: new Set() };
+let syncState = 'local';
+let pushTimer = null, shareTimer = null;
+
+// ---------------- storage ----------------
+function migrate(s) {
+  const d = E.defaultState();
+  const out = { ...d, ...s };
+  out.supply = { ...d.supply, ...(s.supply || {}) };
+  out.timetable = { ...d.timetable, ...(s.timetable || {}) };
+  out.cycle = { ...d.cycle, ...(s.cycle || {}) };
+  out.sheet = { ...d.sheet, ...(s.sheet || {}) };
+  return out;
+}
+function loadLocal() {
+  try { const raw = localStorage.getItem(LS_KEY); if (raw) return migrate(JSON.parse(raw)); } catch (e) { console.warn(e); }
+  return E.defaultState();
+}
+function saveLocal() { localStorage.setItem(LS_KEY, JSON.stringify(st)); }
+function save(msg) {
+  st.updatedAt = Date.now();
+  saveLocal();
+  render();
+  if (msg) toast(msg);
+  if (S.currentUser()) {
+    clearTimeout(pushTimer); syncState = 'saving'; renderHeader();
+    pushTimer = setTimeout(async () => {
+      try { await S.push(st); syncState = 'synced'; } catch (e) { console.error(e); syncState = 'error'; }
+      renderHeader();
+    }, 800);
+    if (st.supply.live && st.supply.shareId) {
+      clearTimeout(shareTimer);
+      shareTimer = setTimeout(() => S.publishShare(st.supply.shareId, supplySnapshot()).catch(console.error), 2500);
+    }
+  }
+}
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 2600);
+}
+
+// ---------------- small builders ----------------
+const today = () => E.todayISO();
+const chip = cid => { const c = E.getClass(st, cid); return c ? `<span class="chip" style="background:${esc(c.color)}">${esc(c.subject)} ${esc(c.section)}</span>` : ''; };
+const unitTitle = l => (l?.unitId && st.units[l.unitId]?.title) || '';
+const linksHtml = links => links?.length ? `<div class="links">${links.map(k => `<a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label || E.linkLabel(k.url))}</a>`).join('')}</div>` : '';
+const shortDate = d => d && d > EARLIER ? E.fmtDate(d) : '';
+
+function lessonBody(l, key, { showLinks = true } = {}) {
+  if (!l) return '';
+  const open = ui.open.has(key);
+  return `
+    <div class="lesson-title">${esc(l.title)}${l.extra ? '<span class="extra-tag">extra</span>' : ''}</div>
+    ${unitTitle(l) ? `<div class="unit-name">${esc(unitTitle(l))}</div>` : ''}
+    ${l.note ? `<div class="note">${esc(l.note)}</div>` : ''}
+    ${showLinks ? linksHtml(l.links) : ''}
+    ${l.details ? `<button class="btn ghost sm" data-act="toggle" data-key="${esc(key)}">${open ? 'Hide' : 'Show'} full instructions ${open ? '▴' : '▾'}</button>
+      ${open ? `<div class="details">${esc(l.details)}</div>` : ''}` : ''}`;
+}
+
+// ---------------- render ----------------
+function render() {
+  renderHeader();
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  const main = $('#main');
+  const y = window.scrollY;
+  main.innerHTML = ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup })[ui.tab]();
+  window.scrollTo(0, y);
+}
+function syncLabel() {
+  return ({ local: '', 'signed-out': 'Not synced', syncing: 'Syncing…', saving: 'Saving…', synced: '✓ Synced', error: '⚠ Sync error' })[syncState] || '';
+}
+function renderHeader() {
+  const h = $('#top');
+  if (ui.tab === 'today') {
+    const isToday = ui.date === today();
+    h.innerHTML = `<button data-act="day" data-n="-1" aria-label="Previous day">‹</button>
+      <h1>${isToday ? 'Today · ' : ''}${esc(E.fmtDate(ui.date))}${st.cycle.on && E.dayKey(st, ui.date) ? ` · Day ${E.dayKey(st, ui.date)}` : ''}</h1>
+      ${isToday ? '' : '<button data-act="goToday">Today</button>'}
+      <button data-act="day" data-n="1" aria-label="Next day">›</button>`;
+  } else {
+    const title = { ahead: 'Next 3 school days', plans: 'Lesson plans', setup: 'Setup' }[ui.tab];
+    h.innerHTML = `<h1>${title}</h1><span class="sync">${syncLabel()}</span>`;
+  }
+}
+
+// ---------------- Today ----------------
+function anchorBanner(a, s) {
+  const cls = s.spare > 0 ? 'ok' : s.spare === 0 ? 'warn' : 'bad';
+  const verdict = !a.lastLessonId ? 'Pick the last lesson before it' : s.spare > 0 ? `On track, ${s.spare} spare class${s.spare === 1 ? '' : 'es'}` : s.spare === 0 ? 'On track, no spare classes' : `Behind by ${-s.spare} class${s.spare === -1 ? '' : 'es'}`;
+  return `<div class="banner ${a.lastLessonId ? cls : 'info'}">
+    <b>${esc(E.fmtDate(a.date))} · ${esc(a.label)}</b> ${chip(a.classId)}<br>
+    ${verdict}. ${s.needed} lesson${s.needed === 1 ? '' : 's'} + ${s.review} review left, ${s.avail} class${s.avail === 1 ? '' : 'es'} before it.
+    ${s.endBy ? `<br>Instruction must end by <b>${esc(E.fmtDate(s.endBy))}</b>.` : ''}</div>`;
+}
+
+function viewToday() {
+  const t = today(), d = ui.date;
+  const hasTimetable = Object.values(st.timetable).some(b => b.length);
+  const hasLessons = Object.keys(st.lessons).length > 0;
+  let html = '';
+  if (!hasTimetable || !hasLessons) {
+    html += `<div class="card"><h2>Welcome 👋</h2><p>Two quick steps and this page fills itself every day:</p>
+      <ol><li>${hasTimetable ? '✅ ' : ''}Enter your timetable in <a href="#" data-act="tab" data-tab="setup">Setup</a>.</li>
+      <li>${hasLessons ? '✅ ' : ''}Import a unit for each class in <a href="#" data-act="tab" data-tab="plans">Plans</a> (paste your lesson list, links included).</li></ol></div>`;
+  }
+  const closed = E.noSchoolLabel(st, d);
+  if (closed) return html + `<div class="empty">🌤️ ${esc(closed)}. No lessons.</div>`;
+  const pl = E.plan(st, t);
+  if (d === t) {
+    for (const a of st.anchors.filter(a => a.date >= t).sort((x, y) => x.date.localeCompare(y.date))) {
+      const s = E.anchorStatus(st, a, t, pl);
+      if (s.daysAway <= 21) html += anchorBanner(a, s);
+    }
+  }
+  const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
+  if (!entries.length) return html + `<div class="empty">No blocks on this day's timetable.</div>`;
+  const interactive = d === t;
+  for (const e of entries) html += blockCard(e, d, interactive, d < t);
+  if (interactive) {
+    const teach = entries.filter(e => e.lessonId);
+    const marked = teach.filter(e => e.result).length;
+    html += `<p class="muted small" style="text-align:center">${marked} of ${teach.length} lessons marked.
+      ${marked === teach.length && teach.length ? 'All set for today ✔' : 'Tap Done or Not done at the end of the day.'}<br>
+      Not done lessons simply come back next class.</p>`;
+  }
+  return html;
+}
+
+function blockCard(e, date, interactive, past) {
+  const b = e.block;
+  if (!e.classId) return `<div class="break"><span class="time">${esc(b.time)}</span><span>${esc(b.label || 'Break')}</span>
+    ${date >= today() && b.changed ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}">Undo</button>` : ''}</div>`;
+  const l = st.lessons[e.lessonId];
+  const stateCls = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
+  const key = `${date}:${b.id}`;
+  return `<div class="card block ${stateCls}">
+    <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}<span class="grow"></span>
+      ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
+    ${l ? lessonBody(l, key) : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
+      ${!past ? `<button class="btn sm" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? '↻ Check my Sheet' : 'Import a unit'}</button>` : ''}`}
+    ${past && l ? `<div class="small" style="margin-top:6px">${e.result === 'done' ? '✅ Done' : e.result === 'notdone' ? '↻ Not done (repeated next class)' : ''}</div>` : ''}
+    ${interactive && l ? `<div class="seg">
+      <button class="btn done ${e.result === 'done' ? 'on' : ''}" data-act="mark" data-block="${b.id}" data-lesson="${l.id}" data-r="done">✓ Done</button>
+      <button class="btn notdone ${e.result === 'notdone' ? 'on' : ''}" data-act="mark" data-block="${b.id}" data-lesson="${l.id}" data-r="notdone">↻ Not done</button></div>` : ''}
+  </div>`;
+}
+
+// ---------------- Ahead ----------------
+function viewAhead() {
+  const t = today();
+  const pl = E.plan(st, t);
+  const days = E.nextSchoolDays(st, t, 3);
+  if (!days.length) return `<div class="empty">Set up your timetable first.</div>`;
+  let html = `<div class="chips"><button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button>
+    <button class="${ui.ahead === 'day' ? 'on' : ''}" data-act="aheadMode" data-m="day">By day</button></div>`;
+  if (ui.ahead === 'day') {
+    for (const d of days) {
+      html += `<div class="day-head"><b>${esc(E.fmtDate(d, true))}</b></div>`;
+      for (const e of pl.days[d] || []) html += blockCard(e, d, false, false);
+    }
+    return html;
+  }
+  for (const c of st.classes) {
+    const rows = days.flatMap(d => (pl.days[d] || []).filter(e => e.classId === c.id).map(e => ({ d, e })));
+    if (!rows.length) continue;
+    html += `<div class="card"><div class="row">${chip(c.id)}<span class="grow"></span>
+      <button class="btn ghost sm" data-act="plansFor" data-cls="${c.id}">Plan ›</button></div>
+      <table class="mini">${rows.map(({ d, e }) => {
+        const l = st.lessons[e.lessonId];
+        return `<tr><td class="when" style="width:84px">${esc(E.fmtDate(d))}</td><td>${l ? `<b>${esc(l.title)}</b>${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}${linksHtml(l.links)}` : '<span class="muted">No lessons left</span>'}</td></tr>`;
+      }).join('')}</table></div>`;
+  }
+  return html;
+}
+
+// ---------------- Plans ----------------
+function viewPlans() {
+  const t = today();
+  const c = E.getClass(st, ui.cls) || st.classes[0];
+  ui.cls = c.id;
+  const pl = E.plan(st, t);
+  let html = `<div class="chips">${st.classes.map(x => `<button class="${x.id === c.id ? 'on' : ''}" data-act="pickCls" data-cls="${x.id}">${esc(x.subject)} ${esc(x.section)}</button>`).join('')}</div>`;
+  for (const a of st.anchors.filter(a => a.classId === c.id).sort((x, y) => x.date.localeCompare(y.date))) {
+    const s = E.anchorStatus(st, a, t, pl);
+    html += `<div data-act="editAnchor" data-id="${a.id}" style="cursor:pointer">${s.past ? `<div class="banner info"><b>${esc(E.fmtDate(a.date))} · ${esc(a.label)}</b> (past) · tap to edit or delete</div>` : anchorBanner(a, s)}</div>`;
+  }
+  html += `<div class="row wrap" style="margin-bottom:10px">
+    <button class="btn primary" data-act="import" data-cls="${c.id}">⬇ Import unit</button>
+    <button class="btn" data-act="newLesson" data-cls="${c.id}">+ Lesson</button>
+    <button class="btn" data-act="newAnchor" data-cls="${c.id}">📍 Date anchor</button>
+    ${st.sheet.url ? '<button class="btn" data-act="sheetSync">↻ Sheet</button>' : ''}</div>`;
+  if (!c.order.length) return html + `<div class="empty">No lessons yet for ${esc(c.subject)} ${esc(c.section)}.<br>Tap <b>Import unit</b> and paste your lesson list.</div>`;
+  const doneCount = c.order.filter(id => st.lessons[id]?.done).length;
+  if (doneCount) html += `<button class="btn ghost sm" data-act="showDone">${ui.showDone ? 'Hide' : 'Show'} ${doneCount} done lesson${doneCount === 1 ? '' : 's'}</button>`;
+  html += '<div class="list">';
+  E.segments(st, c.id).forEach((seg, si) => {
+    const visible = seg.ids.filter(id => ui.showDone || !st.lessons[id].done);
+    if (!visible.length) return;
+    const u = st.units[seg.unitId];
+    html += `<div class="item unit-head" data-act="unitMenu" data-seg="${si}"><span class="grow">${esc(u?.title || 'Lessons')}</span><span class="when">${seg.ids.length} lessons ⋯</span></div>`;
+    for (const id of visible) {
+      const l = st.lessons[id]; const n = c.order.indexOf(id) + 1;
+      const when = l.done ? (l.done > EARLIER ? '✓ ' + E.fmtDate(l.done) : '✓') : (pl.when[id] ? E.fmtDate(pl.when[id]) : '');
+      html += `<div class="item ${l.done ? 'done' : ''}" data-act="editLesson" data-id="${id}">
+        <span class="num">${n}</span>
+        <div class="grow"><div><b>${esc(l.title)}</b>${l.extra ? '<span class="extra-tag">extra</span>' : ''}${l.links?.length ? ` <span class="small muted">📎${l.links.length}</span>` : ''}</div>
+        ${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}</div>
+        <span class="when">${esc(when)}</span></div>`;
+    }
+  });
+  html += '</div><p class="small muted">Dates are projections from your timetable. Tap a lesson to edit, move, swap or add links.</p>';
+  return html;
+}
+
+// ---------------- Setup ----------------
+function viewSetup() {
+  const wd = ui.setupDay;
+  const blocks = st.timetable[wd] || (st.timetable[wd] = []);
+  const nDays = st.cycle.on ? Number(st.cycle.length) || 5 : 5;
+  const todayKey = E.dayKey(st, today());
+  const classOpts = sel => `<option value="">— Break / prep / other —</option>` + st.classes.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('');
+  let html = `<div class="section-title">Timetable</div>
+    <div class="card"><label class="check"><input type="checkbox" data-chg="cycleOn" ${st.cycle.on ? 'checked' : ''}> My school uses a Day 1–${nDays} cycle (not Mon–Fri)</label>
+      ${st.cycle.on ? `<div class="row wrap"><span>Today (${esc(E.fmtDate(today()))}) is</span>
+        <select class="input" style="width:auto" data-chg="cycleToday"><option value="">no school</option>${Array.from({ length: nDays }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === todayKey ? 'selected' : ''}>Day ${n}</option>`).join('')}</select></div>
+        <p class="small muted">The cycle moves one day per school day and skips weekends and the no-school days below.</p>` : ''}</div>
+    <div class="chips">${Array.from({ length: nDays }, (_, i) => i + 1).map(d => `<button class="${d === wd ? 'on' : ''}" data-act="setupDay" data-d="${d}">${esc(E.dayName(st, d))}</button>`).join('')}</div>
+    <div class="card">${blocks.length ? '' : '<p class="muted">No blocks yet. Add each period in order, including recess and lunch if you like.</p>'}
+    ${blocks.map((b, i) => `<div class="row" style="margin-bottom:8px">
+      <input class="input" style="width:92px" value="${esc(b.time)}" placeholder="8:50" data-chg="blockTime" data-i="${i}">
+      <div class="grow">
+        <select class="input" data-chg="blockCls" data-i="${i}">${classOpts(b.classId)}</select>
+        ${b.classId ? '' : `<input class="input" value="${esc(b.label)}" placeholder="Recess, Lunch, Prep…" data-chg="blockLabel" data-i="${i}">`}
+      </div>
+      <button class="btn sm" data-act="blockUp" data-i="${i}" aria-label="Move up">↑</button>
+      <button class="btn sm danger" data-act="blockDel" data-i="${i}" aria-label="Remove">✕</button></div>`).join('')}
+    <div class="row wrap"><button class="btn" data-act="blockAdd">+ Add block</button>
+    ${blocks.length ? `<button class="btn" data-act="copyDay">Copy ${esc(E.dayName(st, wd))} to…</button>` : ''}</div></div>
+
+    <div class="section-title">Live lesson plans from Google Sheets</div>
+    <div class="card">${sheetCard()}</div>
+
+    <div class="section-title">No-school days</div>
+    <div class="card">${st.noSchool.length ? `<table class="mini">${[...st.noSchool].sort((a, b) => a.date.localeCompare(b.date)).map(n => `<tr><td>${esc(E.fmtDate(n.date))}${n.to ? ' – ' + esc(E.fmtDate(n.to)) : ''}</td><td>${esc(n.label)}</td><td style="text-align:right"><button class="btn ghost sm danger" data-act="delNoSchool" data-date="${n.date}">Remove</button></td></tr>`).join('')}</table>` : '<p class="muted">PA days, holidays and breaks. Lessons skip these days.</p>'}
+      <div class="row wrap" style="margin-top:8px"><input type="date" class="input" style="width:auto" id="nsFrom"><span class="small muted">to</span><input type="date" class="input" style="width:auto" id="nsTo">
+      <input class="input grow" id="nsLabel" placeholder="PA Day, Winter Break…"><button class="btn" data-act="addNoSchool">Add</button></div></div>
+
+    <div class="section-title">Supply teacher link</div>
+    <div class="card"><p class="small muted">Read-only. Shows the short plan with an expand button for full instructions and file links. Never put student names or personal info here.</p>
+      <label class="field">General notes for a supply teacher (routines, duties, where things are)
+        <textarea data-chg="supplyNotes" placeholder="Attendance on the board account. Science bins are in the back cupboard…">${esc(st.supply.notes)}</textarea></label>
+      <label class="field">School days to include<select data-chg="supplyDays">${[1, 2, 3, 5].map(n => `<option ${n == st.supply.days ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <div class="row wrap"><button class="btn primary" data-act="supplyLink">Copy supply link</button>
+      <button class="btn" data-act="supplyPreview">Preview</button></div>
+      ${S.currentUser() ? `<label class="check" style="margin-top:10px"><input type="checkbox" data-chg="supplyLive" ${st.supply.live ? 'checked' : ''}> Keep one link that updates itself (needs sync)</label>
+        ${st.supply.live && st.supply.shareId ? `<p class="small">Live link: <a href="${esc(liveUrl())}" target="_blank">${esc(liveUrl())}</a></p>` : ''}` :
+        '<p class="small muted">Without sync, each link is a snapshot of today and the next days. Make a new one when plans change.</p>'}
+    </div>
+
+    <div class="section-title">Sync between phone and laptop</div>
+    <div class="card">${syncCard()}</div>
+
+    <div class="section-title">Classes</div>
+    <div class="card">${st.classes.map(c => `<div class="row" style="margin-bottom:6px">
+      <input type="color" value="${esc(c.color)}" data-chg="clsColor" data-cls="${c.id}" style="width:40px;height:36px;border:0;background:none">
+      <input class="input grow" value="${esc(c.subject)}" data-chg="clsSubject" data-cls="${c.id}">
+      <input class="input" style="width:70px" value="${esc(c.section)}" data-chg="clsSection" data-cls="${c.id}"></div>`).join('')}
+      <button class="btn sm" data-act="addClass">+ Add class</button></div>
+
+    <div class="section-title">Backup</div>
+    <div class="card row wrap"><button class="btn" data-act="exportJson">Download backup</button>
+      <label class="btn">Restore backup<input type="file" accept=".json,application/json" hidden data-chg="importJson"></label>
+      <button class="btn danger" data-act="reset">Start over</button></div>
+    <p class="small muted pad">Tip: on your phone, open this page and choose “Add to Home Screen” to use it like an app.</p>`;
+  return html;
+}
+
+function syncCard() {
+  if (!S.configured()) return `<p>Sync is off, so your plans are saved on this device only.</p>
+    <p class="small muted">To sync for free, follow “Turn on sync” in the setup guide (about 10 minutes, uses your personal Gmail, never the board account).</p>`;
+  const u = S.currentUser();
+  if (u) return `<p>Signed in as <b>${esc(u.email)}</b>. ${syncLabel()}</p><button class="btn" data-act="signOut">Sign out</button>`;
+  return `<p>Sign in on each device to keep them in sync.</p>
+    <label class="field">Email (personal, not your board email)<input id="email" type="email" autocomplete="username"></label>
+    <label class="field">Password<input id="pw" type="password" autocomplete="current-password"></label>
+    <div class="row wrap"><button class="btn primary" data-act="signIn">Sign in</button>
+    <button class="btn" data-act="signUp">Create account</button><button class="btn ghost" data-act="resetPw">Forgot password</button></div>`;
+}
+
+function sheetCard() {
+  const sh = st.sheet;
+  return `<p class="small muted">Keep your lesson lists in a Google Sheet in your <b>personal</b> account. The app reads it each time it opens, so edits you make in the Sheet show up here. Your ticks stay in the app.</p>
+    <label class="field">Sheet link (shared as “Anyone with the link can view”)<input data-chg="sheetUrl" value="${esc(sh.url)}" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
+    <label class="field">Tab names, separated by commas<input data-chg="sheetTabs" value="${esc(sh.tabs)}" placeholder="Math, Language, Science, Phys Ed, Drama"></label>
+    <div class="row wrap"><button class="btn primary" data-act="sheetSync" ${sh.url ? '' : 'disabled'}>↻ Update from Sheet now</button></div>
+    ${sh.lastError ? `<div class="banner bad" style="margin-top:8px">${esc(sh.lastError)}</div>` : sh.lastSync ? `<p class="small muted">Last updated ${esc(new Date(sh.lastSync).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' }))}.</p>` : ''}
+    <p class="small muted">Columns: <b>Class</b> (e.g. “Math 8A”, or “Science” for both sections), <b>Unit</b>, <b>Lesson</b>, <b>Note</b>, <b>Instructions</b>, <b>Links</b> (one per line, like “Slides: https://…”). If a tab is named after a class, the Class column can be left out.</p>`;
+}
+
+let sheetBusy = false;
+async function syncSheet({ quiet = false } = {}) {
+  if (!st.sheet.url || sheetBusy) return;
+  sheetBusy = true;
+  if (!quiet) toast('Reading your Sheet…');
+  try {
+    const tabs = await fetchSheet(st.sheet.url, st.sheet.tabs);
+    const byClass = {}; const problems = [];
+    for (const { tab, table } of tabs) {
+      const r = E.sheetRows(st, table, tab);
+      problems.push(...r.problems);
+      for (const id in r.byClass) (byClass[id] ||= []).push(...r.byClass[id]);
+    }
+    const before = JSON.stringify([st.classes, st.lessons, st.units]);
+    let n = 0;
+    for (const c of st.classes) {
+      if (!byClass[c.id]) continue;
+      c.order = E.mergeRows(st, c.id, c.order, byClass[c.id], 'sheet');
+      n += byClass[c.id].length;
+    }
+    const changed = before !== JSON.stringify([st.classes, st.lessons, st.units]);
+    st.sheet.lastSync = Date.now();
+    st.sheet.lastError = problems.length ? 'Skipped some rows: ' + [...new Set(problems)].join('; ') : '';
+    if (changed || !quiet) save(changed ? `Plans updated from your Sheet (${n} lessons)` : 'Already up to date');
+    else saveLocal();
+  } catch (e) {
+    st.sheet.lastError = e.message; saveLocal();
+    if (!quiet || ui.tab === 'setup') render();
+    if (!quiet) toast(e.message); else console.warn(e);
+  } finally { sheetBusy = false; }
+}
+
+// ---------------- sheets ----------------
+const sheet = () => $('#sheet');
+function openSheet(html) { $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal(); }
+function closeSheet() { if (sheet().open) sheet().close(); }
+sheet().addEventListener('click', e => { if (e.target === sheet()) closeSheet(); });
+
+let draft = null; // lesson being edited: {id?, classId, index?, data}
+
+function lessonSheet(id, { classId, index, extra } = {}) {
+  const l = id ? st.lessons[id] : null;
+  draft = { id, classId: l ? l.classId : classId, index, data: l ? JSON.parse(JSON.stringify(l)) : { title: '', note: '', details: '', links: [], extra: !!extra } };
+  renderLessonSheet();
+}
+function renderLessonSheet() {
+  const { id, data } = draft;
+  const c = E.getClass(st, draft.classId);
+  const pos = id ? c.order.indexOf(id) + 1 : null;
+  const others = st.classes.filter(x => x.id !== c.id);
+  const fromSheet = !!data.srcKey?.startsWith('sheet:');
+  const ro = fromSheet ? 'readonly' : '';
+  openSheet(`<h2>${id ? (fromSheet ? 'Lesson' : 'Edit lesson') : data.extra ? 'Insert extra lesson' : 'New lesson'}</h2>
+    <div class="row">${chip(c.id)}${pos ? `<span class="small muted">Lesson ${pos} of ${c.order.length}</span>` : ''}</div>
+    ${fromSheet ? '<div class="banner info">This lesson comes from your Google Sheet. Change its wording, links or order in the Sheet. Here you can mark it, start from it, or insert extra lessons around it.</div>' : ''}
+    <label class="field">Title<input id="lTitle" ${ro} value="${esc(data.title)}" placeholder="${data.extra ? 'Review: ratios' : 'Lesson title'}"></label>
+    <label class="field">Short note (what the plan shows)<input id="lNote" ${ro} value="${esc(data.note)}" placeholder="Warm-up, p. 42 #1–6"></label>
+    <label class="field">Full instructions (optional, for supply)<textarea id="lDetails" ${ro}>${esc(data.details)}</textarea></label>
+    <div class="field">Files and links
+      ${data.links.map((k, i) => `<div class="link-edit"><a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label)}</a>
+        ${fromSheet ? '' : `<button class="btn sm danger" data-act="dLinkDel" data-i="${i}">Remove</button>`}</div>`).join('') || '<div class="small muted">None yet.</div>'}
+      ${fromSheet ? '' : `<div class="row" style="margin-top:6px"><input class="input grow" id="lUrl" placeholder="Paste a Drive or Docs link"><input class="input" id="lLabel" style="width:110px" placeholder="Name"></div>
+      <button class="btn sm" data-act="dLinkAdd" style="margin-top:6px">+ Add link</button>
+      <div class="small muted" style="margin-top:4px">In Google Drive: ⋮ → Share → Copy link, then paste here.</div>`}</div>
+    <label class="check"><input type="checkbox" id="lExtra" ${data.extra ? 'checked' : ''}> Extra lesson (review, catch-up)</label>
+    <div class="actions"><button class="btn" data-act="closeSheet">${fromSheet ? 'Close' : 'Cancel'}</button>${fromSheet ? '' : '<button class="btn primary" data-act="lSave">Save</button>'}</div>
+    ${id ? `<div class="section-title">${fromSheet ? 'Progress and extras' : 'Move and change order'}</div>
+    <div class="actions">
+      ${fromSheet ? '' : `<button class="btn" data-act="lMove" data-dir="-1">↑ Earlier</button><button class="btn" data-act="lMove" data-dir="1">↓ Later</button>`}
+      <button class="btn" data-act="lInsert" data-where="0">+ Insert before</button><button class="btn" data-act="lInsert" data-where="1">+ Insert after</button>
+      ${fromSheet ? '' : `<div class="row full"><input class="input" id="lPos" type="number" min="1" max="${c.order.length}" placeholder="#" style="width:80px">
+        <button class="btn grow" data-act="lMoveTo">Move to #</button><button class="btn grow" data-act="lSwap">Swap with #</button></div>`}
+      <button class="btn" data-act="lDone">${data.done ? 'Mark not done' : 'Mark done'}</button>
+      <button class="btn" data-act="lStartHere">Start here</button>
+      ${others.length ? `<select class="input full" data-chg="lCopy"><option value="">Copy to another class (as its next lesson)…</option>${others.map(o => `<option value="${o.id}">${esc(o.subject)} ${esc(o.section)}</option>`).join('')}</select>` : ''}
+      ${fromSheet ? '' : '<button class="btn danger full" data-act="lDelete">Delete lesson</button>'}</div>
+    <p class="small muted">“Start here” marks every earlier lesson in this class as done, for when you start using the app mid-unit.</p>` : ''}`);
+}
+function readDraftFields() {
+  if (!draft) return;
+  draft.data.title = $('#lTitle').value.trim();
+  draft.data.note = $('#lNote').value.trim();
+  draft.data.details = $('#lDetails').value.trim();
+  draft.data.extra = $('#lExtra').checked;
+}
+
+function importSheet(classId) {
+  const c = E.getClass(st, classId);
+  const partner = st.classes.find(x => x.id !== c.id && x.subject === c.subject);
+  openSheet(`<h2>Import a unit</h2>
+    <p class="small muted">Paste lessons, one per line, in order: <code>Title | short note | links</code>.
+    You can also copy the lesson table straight out of a Google Doc or Sheet: hyperlinks come along.</p>
+    <label class="field">Unit name<input id="iUnit" placeholder="Unit 3: Cells and Systems"></label>
+    <p class="small muted">Changed a unit? Paste it again with the <b>same unit name</b>. New lessons slot in, and lessons you already ticked stay ticked.</p>
+    <label class="field">Lessons<textarea id="iText" rows="8" placeholder="Intro to cells | KWL chart + video | https://docs.google.com/...&#10;Plant vs animal cells | Venn diagram | https://docs.google.com/..."></textarea></label>
+    <label class="btn sm">Or choose a CSV file<input type="file" accept=".csv,.tsv,.txt" hidden id="iFile"></label>
+    <div id="iPreview" class="small muted" style="margin:8px 0"></div>
+    <div class="field">Add to
+      ${st.classes.map(x => `<label class="check"><input type="checkbox" class="iCls" value="${x.id}" ${x.id === c.id ? 'checked' : ''}> ${esc(x.subject)} ${esc(x.section)}${partner && x.id === partner.id ? ' <span class="small muted">(same subject)</span>' : ''}</label>`).join('')}</div>
+    <label class="field">Where<select id="iWhere"><option value="end">After everything already planned</option><option value="next">Next, before the remaining lessons</option></select></label>
+    <div class="actions"><button class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="doImport">Import</button></div>`);
+  const ta = $('#iText');
+  ta.addEventListener('paste', onRichPaste);
+  ta.addEventListener('input', previewImport);
+  $('#iFile').addEventListener('change', async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    const text = await f.text();
+    const rows = f.name.endsWith('.csv') ? E.parseCSV(text) : text.split(/\r?\n/).map(E.splitRow);
+    ta.value = rows.map(r => r.map(c => c.replace(/[\t\n|]+/g, ' ').trim()).join(' | ')).join('\n');
+    if (!$('#iUnit').value) $('#iUnit').value = f.name.replace(/\.[^.]+$/, '');
+    previewImport();
+  });
+}
+function previewImport() {
+  const ls = E.parseLessonText($('#iText').value);
+  const nLinks = ls.reduce((n, l) => n + l.links.length, 0);
+  $('#iPreview').innerHTML = ls.length ? `<b>${ls.length} lessons, ${nLinks} links found.</b><br>` + ls.slice(0, 6).map((l, i) => `${i + 1}. ${esc(l.title)}${l.links.length ? ' 📎' + l.links.length : ''}`).join('<br>') + (ls.length > 6 ? '<br>…' : '') : '';
+}
+// Turn copied HTML (Google Docs/Sheets tables or lists) into "cell | cell" lines, keeping hyperlinks.
+function onRichPaste(ev) {
+  const html = ev.clipboardData?.getData('text/html');
+  if (!html || !/<a\s|<table|<tr/i.test(html)) return;
+  ev.preventDefault();
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('a[href]').forEach(a => {
+    const url = E.safeUrl(a.getAttribute('href') || '');
+    a.replaceWith(url ? ` [${(a.textContent || '').replace(/[\[\]]/g, '').trim()}](${url}) ` : (a.textContent || ''));
+  });
+  const cellText = el => el.innerText !== undefined && el.innerText !== '' ? el.innerText : el.textContent;
+  let lines = [];
+  const rows = doc.querySelectorAll('tr');
+  if (rows.length) {
+    rows.forEach(tr => lines.push([...tr.children].map(td => cellText(td).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '/').trim()).join(' | ')));
+  } else {
+    doc.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+    doc.querySelectorAll('p, li, div, h1, h2, h3, h4').forEach(el => el.append('\n'));
+    lines = doc.body.textContent.split('\n');
+  }
+  const text = lines.map(s => s.replace(/ /g, ' ').trim()).filter(Boolean).join('\n');
+  const ta = ev.target;
+  ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+  previewImport();
+}
+
+function anchorSheet(id, classId) {
+  const a = id ? st.anchors.find(x => x.id === id) : { classId, date: E.addDays(today(), 14), label: '', lastLessonId: null, review: 1 };
+  const c = E.getClass(st, a.classId);
+  const pending = c.order.filter(lid => !st.lessons[lid]?.done || lid === a.lastLessonId);
+  openSheet(`<h2>${id ? 'Edit' : 'New'} date anchor</h2>
+    <div class="row">${chip(c.id)}</div>
+    <label class="field">What<input id="aLabel" value="${esc(a.label)}" placeholder="Unit test"></label>
+    <label class="field">Date<input id="aDate" type="date" value="${esc(a.date)}"></label>
+    <label class="field">Last lesson to teach before it<select id="aLast"><option value="">Choose…</option>
+      ${pending.map(lid => `<option value="${lid}" ${lid === a.lastLessonId ? 'selected' : ''}>${c.order.indexOf(lid) + 1}. ${esc(st.lessons[lid].title)}</option>`).join('')}</select></label>
+    <label class="field">Review classes before it<input id="aReview" type="number" min="0" value="${esc(a.review)}"></label>
+    <div class="actions"><button class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="aSave" data-id="${id || ''}" data-cls="${c.id}">Save</button>
+    ${id ? `<button class="btn danger full" data-act="aDelete" data-id="${id}">Delete anchor</button>` : ''}</div>`);
+}
+
+function blockMenu(blockId, date, lessonId) {
+  const base = (st.timetable[E.dayKey(st, date)] || []).find(b => b.id === blockId);
+  const cur = E.blocksFor(st, date).find(b => b.id === blockId);
+  if (!base || !cur) return;
+  const l = st.lessons[lessonId];
+  openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(base.time)}</h2>
+    ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
+      <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
+    <div class="section-title">Change this block for ${esc(E.fmtDate(date))} only</div>
+    <select class="input" id="ovSel"><option value="__none">No lesson (assembly, trip, other)</option>
+      ${st.classes.map(c => `<option value="${c.id}" ${c.id === cur.classId ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</select>
+    <div class="actions"><button class="btn primary" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
+    ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : `<button class="btn" data-act="closeSheet">Cancel</button>`}</div>`);
+}
+
+function unitSheet(si) {
+  const c = E.getClass(st, ui.cls);
+  const seg = E.segments(st, c.id)[si]; if (!seg) return;
+  const u = st.units[seg.unitId];
+  const others = st.classes.filter(x => x.id !== c.id);
+  const fromSheet = seg.ids.some(id => st.lessons[id]?.srcKey?.startsWith('sheet:'));
+  if (fromSheet) return openSheet(`<h2>${esc(u?.title || 'Lessons')}</h2><p>This unit comes from your Google Sheet, so rename, reorder or delete it there and tap ↻ Sheet.</p>
+    <div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
+  openSheet(`<h2>${esc(u?.title || 'Lessons')}</h2><p class="small muted">${seg.ids.length} lessons in ${esc(c.subject)} ${esc(c.section)}</p>
+    ${u ? `<label class="field">Unit name<input id="uTitle" value="${esc(u.title)}"></label>` : ''}
+    <div class="actions">
+      ${u ? '<button class="btn primary full" data-act="uRename">Save name</button>' : ''}
+      <button class="btn" data-act="uMove" data-seg="${si}" data-dir="-1">↑ Teach earlier</button>
+      <button class="btn" data-act="uMove" data-seg="${si}" data-dir="1">↓ Teach later</button>
+      ${others.length ? `<select class="input full" data-chg="uCopy" data-seg="${si}"><option value="">Copy whole unit to another class…</option>${others.map(o => `<option value="${o.id}">${esc(o.subject)} ${esc(o.section)}</option>`).join('')}</select>` : ''}
+      <button class="btn danger full" data-act="uDelete" data-seg="${si}">Delete unit and its lessons</button></div>`);
+  sheet().dataset.unit = seg.unitId || '';
+}
+
+function copyDaySheet() {
+  const wd = ui.setupDay;
+  const nDays = st.cycle.on ? Number(st.cycle.length) || 5 : 5;
+  openSheet(`<h2>Copy ${esc(E.dayName(st, wd))}'s blocks to…</h2>
+    ${Array.from({ length: nDays }, (_, i) => i + 1).filter(d => d !== wd).map(d => `<label class="check"><input type="checkbox" class="cdDay" value="${d}"> ${esc(E.dayName(st, d))}</label>`).join('')}
+    <p class="small muted">This replaces those days' blocks.</p>
+    <div class="actions"><button class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="doCopyDay">Copy</button></div>`);
+}
+
+// ---------------- supply ----------------
+function supplySnapshot() {
+  const t = today(); const pl = E.plan(st, t);
+  const days = E.nextSchoolDays(st, t, Number(st.supply.days) || 3, true);
+  return {
+    made: Date.now(), notes: st.supply.notes,
+    days: days.map(d => ({ date: d, blocks: (pl.days[d] || []).map(e => {
+      const l = st.lessons[e.lessonId]; const c = E.getClass(st, e.classId);
+      return { time: e.block.time, label: e.classId ? '' : (e.block.label || 'Break'), cls: c ? `${c.subject} ${c.section}` : '', color: c?.color,
+        title: l?.title || (e.classId ? 'No lesson planned' : ''), unit: unitTitle(l), note: l?.note || '', details: l?.details || '', links: l?.links || [] };
+    }) })),
+  };
+}
+function liveUrl() { return `${location.origin}${location.pathname}?s=${st.supply.shareId}`; }
+function b64url(buf) { let s = ''; new Uint8Array(buf).forEach(b => { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function unb64url(s) { const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(bin, c => c.charCodeAt(0)); }
+async function encodeSnap(obj) {
+  const stream = new Blob([JSON.stringify(obj)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  return b64url(await new Response(stream).arrayBuffer());
+}
+async function decodeSnap(s) {
+  const stream = new Blob([unb64url(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return JSON.parse(await new Response(stream).text());
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+}
+async function makeSupplyLink() {
+  let url;
+  if (st.supply.live && st.supply.shareId && S.currentUser()) {
+    await S.publishShare(st.supply.shareId, supplySnapshot());
+    url = liveUrl();
+  } else {
+    url = `${location.origin}${location.pathname}#supply=${await encodeSnap(supplySnapshot())}`;
+  }
+  if (navigator.share && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
+    try { await navigator.share({ title: 'Supply plan', url }); return; } catch { /* fall through */ }
+  }
+  if (await copyText(url)) toast('Supply link copied. Paste it into an email or the supply request.');
+  else openSheet(`<h2>Supply link</h2><textarea class="input" rows="5" readonly>${esc(url)}</textarea><div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
+}
+
+function renderSupply(snap) {
+  document.body.classList.add('supply');
+  $('#tabs').hidden = true;
+  $('#top').innerHTML = `<h1>Supply plan · Grade 8</h1><button data-act="expandAll">Expand all</button><button onclick="print()">Print</button>`;
+  if (!snap) { $('#main').innerHTML = '<div class="empty">This supply plan link is not available. Please ask the teacher for a new one.</div>'; return; }
+  let html = `<p class="small muted">Read-only. Prepared ${esc(new Date(snap.made).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' }))}. Tap a lesson for full instructions and files (board sign-in may be needed).</p>`;
+  if (snap.notes) html += `<div class="card"><h3>Notes</h3><div class="notes">${esc(snap.notes)}</div></div>`;
+  snap.days.forEach((d, di) => {
+    html += `<div class="day-head"><b>${esc(E.fmtDate(d.date, true))}</b></div>`;
+    d.blocks.forEach((b, bi) => {
+      if (b.label) { html += `<div class="break"><span class="time">${esc(b.time)}</span><span>${esc(b.label)}</span></div>`; return; }
+      const key = `s${di}-${bi}`; const open = ui.open.has(key) || ui.open.has('all');
+      const more = b.details || b.links.length;
+      html += `<div class="card"><div class="row"><span class="time">${esc(b.time)}</span><span class="chip" style="background:${esc(b.color || '#475467')}">${esc(b.cls)}</span></div>
+        <div class="lesson-title">${esc(b.title)}</div>${b.unit ? `<div class="unit-name">${esc(b.unit)}</div>` : ''}
+        ${b.note ? `<div class="note">${esc(b.note)}</div>` : ''}
+        ${more ? `<button class="btn ghost sm" data-act="toggle" data-key="${key}">${open ? 'Hide' : 'Full instructions and files'} ${open ? '▴' : '▾'}</button>` : ''}
+        ${more && open ? `${b.details ? `<div class="details">${esc(b.details)}</div>` : ''}${linksHtml(b.links.filter(k => E.safeUrl(k.url)))}` : ''}</div>`;
+    });
+  });
+  $('#main').innerHTML = html;
+  renderSupply.snap = snap;
+}
+
+// ---------------- actions ----------------
+const A = {
+  tab: d => { ui.tab = d.tab; if (d.tab === 'today') ui.date = today(); render(); window.scrollTo(0, 0); },
+  day: d => { ui.date = E.addDays(ui.date, Number(d.n)); render(); },
+  goToday: () => { ui.date = today(); render(); },
+  toggle: d => { ui.open.has(d.key) ? ui.open.delete(d.key) : ui.open.add(d.key); renderSupply.snap ? renderSupply(renderSupply.snap) : render(); },
+  expandAll: () => { ui.open.has('all') ? ui.open.delete('all') : ui.open.add('all'); renderSupply(renderSupply.snap); },
+  mark: d => { const r = E.mark(st, ui.date, d.block, d.lesson, d.r); save(r === 'done' ? 'Done ✓' : r === 'notdone' ? 'Will repeat next class' : 'Cleared'); },
+  blockMenu: d => blockMenu(d.block, d.date, d.lesson),
+  insertExtra: d => {
+    const l = st.lessons[d.lesson]; const c = E.getClass(st, l.classId);
+    lessonSheet(null, { classId: c.id, index: c.order.indexOf(l.id) + (l.done ? 1 : 0), extra: true });
+  },
+  ovSave: d => {
+    const v = $('#ovSel').value;
+    (st.overrides[d.date] ||= {})[d.block] = v === '__none' ? '' : v;
+    if (st.log[d.date]) delete st.log[d.date][d.block];
+    closeSheet(); save('Changed for this day only');
+  },
+  ovClear: d => {
+    if (st.overrides[d.date]) { delete st.overrides[d.date][d.block]; if (!Object.keys(st.overrides[d.date]).length) delete st.overrides[d.date]; }
+    closeSheet(); save('Back to the usual timetable');
+  },
+  aheadMode: d => { ui.ahead = d.m; render(); },
+  plansFor: d => { ui.cls = d.cls; ui.tab = 'plans'; render(); window.scrollTo(0, 0); },
+  pickCls: d => { ui.cls = d.cls; render(); },
+  showDone: () => { ui.showDone = !ui.showDone; render(); },
+  import: d => importSheet(d.cls || ui.cls),
+  doImport: () => {
+    const ls = E.parseLessonText($('#iText').value);
+    const targets = [...document.querySelectorAll('.iCls:checked')].map(x => x.value);
+    if (!ls.length) return toast('Paste at least one lesson first.');
+    if (!targets.length) return toast('Choose at least one class.');
+    const title = $('#iUnit').value.trim() || 'New unit';
+    const where = $('#iWhere').value;
+    let updated = 0;
+    for (const cid of targets) {
+      const c = E.getClass(st, cid);
+      const unitId = E.unitFor(st, cid, title);
+      const rows = ls.map(l => ({ ...l, unit: title }));
+      const segIds = c.order.filter(id => st.lessons[id]?.unitId === unitId);
+      if (segIds.length) { // same unit name again: update it in place and keep progress
+        const at = c.order.indexOf(segIds[0]);
+        const fresh = E.mergeRows(st, cid, segIds, rows, 'paste-' + unitId);
+        c.order = c.order.filter(id => !segIds.includes(id) && st.lessons[id]);
+        c.order.splice(Math.min(at, c.order.length), 0, ...fresh);
+        updated++;
+      } else {
+        const fresh = E.mergeRows(st, cid, [], rows, 'paste-' + unitId);
+        const at = where === 'next' ? E.firstPendingIndex(st, cid) : c.order.length;
+        c.order.splice(at, 0, ...fresh);
+      }
+    }
+    closeSheet(); save(updated ? `Updated “${title}”: new lessons added, your progress kept` : `Imported ${ls.length} lessons into ${targets.length} class${targets.length > 1 ? 'es' : ''}`);
+  },
+  newLesson: d => lessonSheet(null, { classId: d.cls }),
+  editLesson: d => lessonSheet(d.id),
+  dLinkAdd: () => {
+    readDraftFields();
+    const url = E.safeUrl($('#lUrl').value);
+    if (!url) return toast('That does not look like a link. It should start with https://');
+    draft.data.links.push({ url, label: $('#lLabel').value.trim() || E.linkLabel(url) });
+    renderLessonSheet();
+  },
+  dLinkDel: d => { readDraftFields(); draft.data.links.splice(Number(d.i), 1); renderLessonSheet(); },
+  lSave: () => {
+    readDraftFields();
+    const pendingUrl = E.safeUrl($('#lUrl').value);
+    if (pendingUrl) draft.data.links.push({ url: pendingUrl, label: $('#lLabel').value.trim() || E.linkLabel(pendingUrl) });
+    if (!draft.data.title) return toast('Give the lesson a title.');
+    if (draft.id) {
+      Object.assign(st.lessons[draft.id], { title: draft.data.title, note: draft.data.note, details: draft.data.details, links: draft.data.links, extra: draft.data.extra });
+    } else {
+      const c = E.getClass(st, draft.classId);
+      const near = draft.index != null ? st.lessons[c.order[draft.index]] : st.lessons[c.order[c.order.length - 1]];
+      E.newLesson(st, draft.classId, { ...draft.data, unitId: near?.unitId }, draft.index);
+    }
+    closeSheet(); save(draft.id ? 'Saved' : 'Lesson added. Later lessons shift back.');
+  },
+  lMove: d => { const l = st.lessons[draft.id]; const c = E.getClass(st, l.classId); E.moveLesson(st, c.id, l.id, c.order.indexOf(l.id) + Number(d.dir)); save(); renderLessonSheet(); },
+  lMoveTo: () => { const n = Number($('#lPos').value); if (!n) return toast('Type a lesson number.'); const l = st.lessons[draft.id]; E.moveLesson(st, l.classId, l.id, n - 1); closeSheet(); save(`Moved to #${n}`); },
+  lSwap: () => {
+    const n = Number($('#lPos').value); const l = st.lessons[draft.id]; const c = E.getClass(st, l.classId);
+    const other = c.order[n - 1]; if (!other) return toast('Type a lesson number from the list.');
+    E.swapLessons(st, c.id, l.id, other); closeSheet(); save(`Swapped with “${st.lessons[other].title}”`);
+  },
+  lInsert: d => { const l = st.lessons[draft.id]; const c = E.getClass(st, l.classId); lessonSheet(null, { classId: c.id, index: c.order.indexOf(l.id) + Number(d.where), extra: true }); },
+  lDone: () => { const l = st.lessons[draft.id]; l.done = l.done ? null : today(); closeSheet(); save(); },
+  lStartHere: () => {
+    const l = st.lessons[draft.id]; const c = E.getClass(st, l.classId); const i = c.order.indexOf(l.id);
+    c.order.forEach((id, j) => { if (j < i && !st.lessons[id].done) st.lessons[id].done = EARLIER; if (j >= i && st.lessons[id].done === EARLIER) st.lessons[id].done = null; });
+    closeSheet(); save(`${E.className(st, c.id)} now starts at “${l.title}”`);
+  },
+  lDelete: (d, el) => {
+    if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Tap again to delete'; return; }
+    E.deleteLesson(st, draft.id); closeSheet(); save('Lesson deleted');
+  },
+  newAnchor: d => anchorSheet(null, d.cls),
+  editAnchor: d => anchorSheet(d.id),
+  aSave: d => {
+    const date = $('#aDate').value, label = $('#aLabel').value.trim();
+    if (!date || !label) return toast('Add a name and a date.');
+    const data = { classId: d.cls, date, label, lastLessonId: $('#aLast').value || null, review: Number($('#aReview').value) || 0 };
+    if (d.id) Object.assign(st.anchors.find(a => a.id === d.id), data); else st.anchors.push({ id: E.uid(), ...data });
+    closeSheet(); save('Anchor saved');
+  },
+  aDelete: d => { st.anchors = st.anchors.filter(a => a.id !== d.id); closeSheet(); save('Anchor deleted'); },
+  unitMenu: d => unitSheet(Number(d.seg)),
+  uRename: () => { const u = st.units[sheet().dataset.unit]; if (u) u.title = $('#uTitle').value.trim() || u.title; closeSheet(); save('Saved'); },
+  uMove: d => { E.moveSegment(st, ui.cls, Number(d.seg), Number(d.dir)); closeSheet(); save('Unit moved'); },
+  uDelete: (d, el) => {
+    if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Tap again to delete the whole unit'; return; }
+    const seg = E.segments(st, ui.cls)[Number(d.seg)];
+    seg.ids.forEach(id => E.deleteLesson(st, id)); if (seg.unitId) delete st.units[seg.unitId];
+    closeSheet(); save('Unit deleted');
+  },
+  closeSheet: () => closeSheet(),
+  // setup
+  setupDay: d => { ui.setupDay = Number(d.d); render(); },
+  blockAdd: () => {
+    const list = st.timetable[ui.setupDay];
+    list.push({ id: E.uid(), time: '', classId: null, label: '' }); save();
+  },
+  blockUp: d => { const list = st.timetable[ui.setupDay]; const i = Number(d.i); if (i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]]; save(); },
+  blockDel: d => { st.timetable[ui.setupDay].splice(Number(d.i), 1); save(); },
+  copyDay: () => copyDaySheet(),
+  doCopyDay: () => {
+    const src = st.timetable[ui.setupDay];
+    document.querySelectorAll('.cdDay:checked').forEach(x => { st.timetable[x.value] = src.map(b => ({ ...b, id: E.uid() })); });
+    closeSheet(); save('Copied');
+  },
+  addNoSchool: () => {
+    const from = $('#nsFrom').value, to = $('#nsTo').value, label = $('#nsLabel').value.trim();
+    if (!from) return toast('Pick a date.');
+    st.noSchool.push({ date: from, to: to && to > from ? to : null, label: label || 'No school' }); save('Added');
+  },
+  delNoSchool: d => { st.noSchool = st.noSchool.filter(n => n.date !== d.date); save(); },
+  addClass: () => { st.classes.push({ id: E.uid(), subject: 'New class', section: '8A', color: E.COLORS[st.classes.length % E.COLORS.length], order: [] }); save(); },
+  supplyLink: () => makeSupplyLink().catch(e => toast('Could not make the link: ' + e.message)),
+  supplyPreview: async () => { window.open(`${location.pathname}#supply=${await encodeSnap(supplySnapshot())}`, '_blank'); },
+  exportJson: () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(st, null, 1)], { type: 'application/json' }));
+    a.download = `day-plans-backup-${today()}.json`; a.click();
+  },
+  reset: (d, el) => {
+    if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Tap again: erase everything'; return; }
+    const keep = st.updatedAt; st = E.defaultState(); st.updatedAt = keep; ui.cls = st.classes[0].id; save('Started over');
+  },
+  sheetSync: () => syncSheet(),
+  signIn: () => authDo(S.signIn), signUp: () => authDo(S.signUp),
+  resetPw: async () => { try { await S.resetPw($('#email').value.trim()); toast('Password reset email sent.'); } catch (e) { toast(e.message); } },
+  signOut: async () => { await S.signOut(); syncState = 'signed-out'; render(); },
+};
+async function authDo(fn) {
+  const email = $('#email').value.trim(), pw = $('#pw').value;
+  if (!email || pw.length < 6) return toast('Enter your email and a password of 6+ characters.');
+  try { await fn(email, pw); } catch (e) { toast(e.code ? e.code.replace('auth/', '').replace(/-/g, ' ') : e.message); }
+}
+
+const CHG = {
+  cycleOn: (d, el) => {
+    st.cycle.on = el.checked;
+    if (el.checked && !st.cycle.anchorDate) { st.cycle.anchorDate = today(); st.cycle.anchorDay = 1; }
+    ui.setupDay = 1; save();
+  },
+  cycleToday: (d, el) => {
+    if (!el.value) { st.noSchool.push({ date: today(), to: null, label: 'No school' }); save(); return; }
+    st.cycle.anchorDate = today(); st.cycle.anchorDay = Number(el.value); save(`Today is Day ${el.value}`);
+  },
+  sheetUrl: (d, el) => { st.sheet.url = el.value.trim(); st.sheet.lastError = ''; save(); if (st.sheet.url) syncSheet(); },
+  sheetTabs: (d, el) => { st.sheet.tabs = el.value.trim(); save(); if (st.sheet.url) syncSheet(); },
+  blockTime: (d, el) => { st.timetable[ui.setupDay][d.i].time = el.value.trim(); sortDay(); save(); },
+  blockCls: (d, el) => { st.timetable[ui.setupDay][d.i].classId = el.value || null; save(); },
+  blockLabel: (d, el) => { st.timetable[ui.setupDay][d.i].label = el.value.trim(); save(); },
+  supplyNotes: (d, el) => { st.supply.notes = el.value; save('Saved'); },
+  supplyDays: (d, el) => { st.supply.days = Number(el.value); save(); },
+  supplyLive: (d, el) => {
+    st.supply.live = el.checked;
+    if (el.checked && !st.supply.shareId) st.supply.shareId = E.uid() + E.uid();
+    if (el.checked) S.publishShare(st.supply.shareId, supplySnapshot()).catch(e => toast(e.message));
+    else if (st.supply.shareId) { S.deleteShare(st.supply.shareId).catch(console.error); st.supply.shareId = null; }
+    save();
+  },
+  clsColor: (d, el) => { E.getClass(st, d.cls).color = el.value; save(); },
+  clsSubject: (d, el) => { E.getClass(st, d.cls).subject = el.value.trim(); save(); },
+  clsSection: (d, el) => { E.getClass(st, d.cls).section = el.value.trim(); save(); },
+  importJson: async (d, el) => {
+    const f = el.files[0]; if (!f) return;
+    try { const data = migrate(JSON.parse(await f.text())); st = data; ui.cls = st.classes[0].id; save('Backup restored'); }
+    catch { toast('That file is not a Day Plans backup.'); }
+  },
+  lCopy: (d, el) => {
+    if (!el.value) return;
+    const l = st.lessons[draft.id];
+    E.copyLessonsTo(st, [l.id], el.value, null, E.firstPendingIndex(st, el.value));
+    closeSheet(); save(`Copied to ${E.className(st, el.value)}`);
+  },
+  uCopy: (d, el) => {
+    if (!el.value) return;
+    const seg = E.segments(st, ui.cls)[Number(d.seg)];
+    E.copyLessonsTo(st, seg.ids, el.value, st.units[seg.unitId]?.title || 'Copied lessons', null);
+    closeSheet(); save(`Copied ${seg.ids.length} lessons to ${E.className(st, el.value)}`);
+  },
+};
+function sortDay() {
+  const toMin = t => { const m = /^(\d{1,2}):?(\d{2})?/.exec(t || ''); if (!m) return 9999; let h = Number(m[1]); if (h < 7) h += 12; return h * 60 + Number(m[2] || 0); };
+  st.timetable[ui.setupDay].sort((a, b) => toMin(a.time) - toMin(b.time));
+}
+
+document.addEventListener('click', e => {
+  const tab = e.target.closest('#tabs button');
+  if (tab) return A.tab({ tab: tab.dataset.tab });
+  const el = e.target.closest('[data-act]');
+  if (!el || el.tagName === 'A' && !el.dataset.act) return;
+  if (el.tagName === 'A') e.preventDefault();
+  const fn = A[el.dataset.act];
+  if (fn) fn({ ...el.dataset }, el, e);
+});
+document.addEventListener('change', e => {
+  const el = e.target.closest('[data-chg]'); if (!el) return;
+  const fn = CHG[el.dataset.chg]; if (fn) fn({ ...el.dataset }, el, e);
+});
+
+// ---------------- start ----------------
+async function start() {
+  const params = new URLSearchParams(location.search);
+  if (location.hash.startsWith('#supply=')) {
+    try { renderSupply(await decodeSnap(location.hash.slice(8))); } catch { renderSupply(null); }
+    return;
+  }
+  if (params.get('s')) {
+    try { renderSupply(await S.readShare(params.get('s'))); } catch (e) { console.error(e); renderSupply(null); }
+    return;
+  }
+  $('#tabs').hidden = false;
+  render();
+  if (S.configured()) {
+    syncState = 'signed-out'; renderHeader();
+    S.onUser(async u => {
+      if (!u) { syncState = 'signed-out'; render(); return; }
+      syncState = 'syncing'; renderHeader();
+      try {
+        const remote = await S.pull();
+        if (remote && remote.updatedAt > st.updatedAt) { st = migrate(remote); saveLocal(); }
+        else if (!remote || st.updatedAt > remote.updatedAt) await S.push(st);
+        S.watch(r => { if (r.updatedAt > st.updatedAt) { st = migrate(r); saveLocal(); render(); toast('Updated from your other device'); } });
+        syncState = 'synced';
+      } catch (e) { console.error(e); syncState = 'error'; }
+      render();
+    }).catch(e => { console.error(e); syncState = 'error'; renderHeader(); });
+  }
+  if (st.sheet.url) syncSheet({ quiet: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && st.sheet.url && Date.now() - st.sheet.lastSync > 120000) syncSheet({ quiet: true });
+  });
+  // Roll over to the new day if the app stays open overnight.
+  let last = today();
+  setInterval(() => { if (today() !== last) { if (ui.date === last) ui.date = today(); last = today(); render(); } }, 60000);
+}
+start();

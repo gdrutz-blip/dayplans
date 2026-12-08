@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e79">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Day Plans">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Day Plans</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="top"></header>
+<main id="main"><p class="muted pad">Loading…</p></main>
+<nav id="tabs" hidden>
+  <button data-tab="today"><span>📅</span>Today</button>
+  <button data-tab="ahead"><span>⏩</span>Next 3 days</button>
+  <button data-tab="plans"><span>📚</span>Plans</button>
+  <button data-tab="setup"><span>⚙️</span>Setup</button>
+</nav>
+<dialog id="sheet"><div id="sheetBody"></div></dialog>
+<div id="toast" hidden></div>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
