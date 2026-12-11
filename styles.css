@@ -1,7 +1,7 @@
 [hidden] { display: none !important; }
 :root {
   --bg: #f5f6f8; --card: #fff; --ink: #1d2330; --muted: #667085; --line: #e3e6eb;
-  --brand: #1f4e79; --ok: #1a7f4b; --okbg: #e3f4ea; --warn: #b54708; --otherc: #b54708; --prepc: #4a6fa5; --warnbg: #fef0e1;
+  --brand: #1f4e79; --ok: #1a7f4b; --okbg: #e3f4ea; --warn: #b54708; --otherc: #b54708; --prepc: #4a6fa5; --extrac: #5f6b7a; --warnbg: #fef0e1;
   --bad: #b42318; --badbg: #fde7e7; --radius: 14px;
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
@@ -42,6 +42,12 @@ nav#tabs button.on { color: var(--brand); font-weight: 600; }
 .chip.chip-prep { background: var(--prepc); }
 .other-card { border-left: 5px solid var(--otherc); }
 .prep-card { border-left: 5px solid var(--prepc); }
+.chip.chip-extra { background: var(--extrac); }
+.extra-card { border-left: 5px solid var(--extrac); }
+.extra-card .lesson-title[data-act], .day-note[data-act], .wnote[data-act] { cursor: pointer; }
+.banner.day-note { background: #fff8db; border: 1px solid #f0dc8c; color: #5c4a00; }
+.wnote { padding: 5px 10px; background: #fff8db; color: #5c4a00; font-size: 13px; border-top: 1px solid var(--line); }
+.whead .btn.ghost.sm + .btn.ghost.sm { margin-left: 2px; }
 .other-card .lesson-title[data-act], .prep-card .lesson-title[data-act] { cursor: pointer; }
 .time { font-size: 13px; color: var(--muted); min-width: 44px; }
 .lesson-title { font-weight: 600; margin: 4px 0 2px; }

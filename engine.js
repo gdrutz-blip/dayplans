@@ -35,6 +35,8 @@ export function defaultState() {
     extraBlocks: {}, // date -> [{id,time,classId|null,kind,label,replaces:[blockId]}] : blocks added for one day only
     dayPlans: {}, // date -> {blockId: text} : what a class period does that day instead of a lesson ("Review cards")
     dayMore: {}, // date -> {blockId: text} : more notes and links for a typed or free period that day
+    dayTop: {}, // date -> {note, before, after} : a note for the whole day, and before / after school for that day
+    weekTop: {}, // weekday 1-5 -> {before, after} : before / after school every week on that weekday
     reminders: {}, // date -> {blockId: [{id,text,done}]} : private reminders for one class on one day. Never in supply plans.
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
     anchors: [], // [{id,classId,date,label,lastLessonId,review}]
@@ -215,6 +217,31 @@ export function removeReminder(st, date, blockId, id) {
   if (!day[blockId].length) delete day[blockId];
   if (!Object.keys(day).length) delete st.reminders[date];
 }
+// ---------- the whole day: a note at the top, and before / after school ----------
+// The day's own before / after school wins. Saved empty for one day, it hides the weekly one that day.
+export function dayExtras(st, date) {
+  const d = st.dayTop?.[date] || {}, w = st.weekTop?.[weekday(date)] || {};
+  const pick = k => (k in d ? d[k] : w[k]) || '';
+  return { note: d.note || '', before: pick('before'), after: pick('after'),
+    beforeWeekly: !('before' in d) && !!w.before, afterWeekly: !('after' in d) && !!w.after,
+    weeklyBefore: w.before || '', weeklyAfter: w.after || '' };
+}
+// v: {note, before, after, beforeEvery, afterEvery}. Every: save it for every week on this weekday.
+export function setDayExtras(st, date, v) {
+  st.dayTop ||= {}; st.weekTop ||= {};
+  const wd = weekday(date), d = { ...(st.dayTop[date] || {}) }, w = { ...(st.weekTop[wd] || {}) };
+  const t = x => String(x || '').trim();
+  if (t(v.note)) d.note = t(v.note); else delete d.note;
+  for (const k of ['before', 'after']) {
+    const val = t(v[k]);
+    if (v[k + 'Every']) { if (val) w[k] = val; else delete w[k]; delete d[k]; }
+    else if (val === (w[k] || '')) delete d[k]; // same as every week: nothing special that day
+    else d[k] = val; // this day only (empty hides the weekly one that day)
+  }
+  if (Object.keys(d).length) st.dayTop[date] = d; else delete st.dayTop[date];
+  if (Object.keys(w).length) st.weekTop[wd] = w; else delete st.weekTop[wd];
+}
+
 // Undo a Done / Not done tick on a block, for when the block changes.
 export function clearMark(st, date, blockId) {
   const e = st.log[date]?.[blockId];
