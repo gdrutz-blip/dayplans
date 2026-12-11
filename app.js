@@ -34,6 +34,8 @@ function migrate(s) {
   out.reminders = { ...(s.reminders || {}) };
   out.dayPlans = { ...(s.dayPlans || {}) };
   out.dayMore = { ...(s.dayMore || {}) };
+  out.dayTop = { ...(s.dayTop || {}) };
+  out.weekTop = { ...(s.weekTop || {}) };
   return E.migrateKinds(out);
 }
 function loadLocal() {
@@ -80,6 +82,40 @@ function toast(msg, canUndo = false) {
 
 // ---------------- small builders ----------------
 const today = () => E.todayISO();
+// Before school / After school on Today: shown like a period, tap to change.
+function extraCard(head, text, date, edit) {
+  const open = edit ? `data-act="dayExtras" data-date="${date}"` : '';
+  return `<div class="card block extra-card"><div class="row"><span class="chip chip-extra">${head}</span><span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
+    <div class="lesson-title" ${open}>${esc(text)}</div></div>`;
+}
+function extraRow(head, text, date, past) {
+  return `<div class="wrow cls extra-row" style="--c:var(--extrac)" ${past ? '' : `data-act="dayExtras" data-date="${date}"`}><span class="wtime"></span>
+    <div class="grow"><div class="wcls">${head}</div><div class="wtitle"><b>${esc(text)}</b></div></div></div>`;
+}
+// Note for the day, and before / after school: one sheet.
+function dayExtrasSheet(date) {
+  const x = E.dayExtras(st, date), wd = E.WEEKDAYS[E.weekday(date)], day = E.fmtDate(date);
+  const box = (k, lab, ph) => {
+    const every = x[k + 'Weekly'];
+    return `<label class="field">${lab}<input id="dx_${k}" value="${esc(x[k])}" placeholder="${ph}" enterkeyhint="done"></label>
+      <label class="check small"><input type="checkbox" id="dx_${k}Every" ${every ? 'checked' : ''}> Every ${wd}</label>`;
+  };
+  openSheet(`<h2>${esc(E.fmtDate(date, true))}</h2>
+    <form data-form="dayExtras" data-date="${date}">
+    <label class="field">Note for the day<input id="dx_note" value="${esc(x.note)}" placeholder="Alex at field trip" enterkeyhint="done"></label>
+    <p class="small muted" style="margin:-4px 0 10px">Shows at the top of ${esc(day)}. Only you see these; they don't go in supply plans.</p>
+    ${box('before', 'Before school', 'Staff meeting 8:15')}
+    ${box('after', 'After school', 'Staff meeting 3:45')}
+    <p class="small muted">Leave "Every ${wd}" unticked for this day only. Clear a box to remove it.</p>
+    <div class="actions"><button type="button" class="btn" data-act="closeSheet">Cancel</button><button class="btn primary">Save</button></div></form>`);
+  $('#dx_note')?.focus();
+}
+function saveDayExtras(f) {
+  const v = k => $('#dx_' + k)?.value || '', c = k => !!$('#dx_' + k)?.checked;
+  E.setDayExtras(st, f.dataset.date, { note: v('note'), before: v('before'), after: v('after'), beforeEvery: c('beforeEvery'), afterEvery: c('afterEvery') });
+  closeSheet(); save('Saved');
+}
+
 // Prep and Other blocks show like a class: a "Prep" or "Other" heading, then what's typed for it
 // (a meeting, Class Celebration) in bold. Breaks stay one quiet line.
 const kindChip = k => `<span class="chip chip-${k}">${E.KINDS[k]}</span>`;
@@ -205,7 +241,12 @@ function viewToday() {
   const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
   if (!entries.length) return html + `<div class="empty">No blocks on this day's timetable.</div>`;
   const interactive = d === t;
+  const x = E.dayExtras(st, d), edit = d >= t;
+  html += x.note ? `<div class="banner day-note" ${edit ? `data-act="dayExtras" data-date="${d}"` : ''}>📌 ${esc(x.note)}</div>` : '';
+  if (x.before) html += extraCard('Before school', x.before, d, edit);
   for (const e of entries) html += blockCard(e, d, interactive, d < t);
+  if (x.after) html += extraCard('After school', x.after, d, edit);
+  if (edit) html += `<button class="btn full-w" data-act="dayExtras" data-date="${d}">📌 Note for the day, before or after school</button>`;
   if (d >= t) html += `<button class="btn full-w" data-act="addSheet" data-date="${d}">+ Add a class or change for ${d === t ? 'today' : esc(E.fmtDate(d))}</button>`;
   if (interactive) {
     const teach = entries.filter(e => e.lessonId);
@@ -231,7 +272,10 @@ function viewDaySheet(d) {
   if (soon.length) html += `<div class="ds-soon">${soon.map(a => `📍 <b>${esc(E.fmtDate(a.date))}</b> ${esc(a.label)} (${esc(E.className(st, a.classId))})`).join('<br>')}</div>`;
   const prep = D.prepFor(entries);
   if (prep.length) html += `<div class="ds-title">Get ready</div><ul class="ds-prep">${prep.map(p => `<li>☐ <b>${esc(p.cls)}</b> · ${esc(p.prep)}</li>`).join('')}</ul>`;
-  html += `<div class="ds-title">The day</div><table class="ds-day">${entries.map(e => {
+  const dx = E.dayExtras(st, d);
+  if (dx.note) html += `<div class="ds-soon">📌 <b>${esc(dx.note)}</b></div>`;
+  const xRow = (h, v) => `<tr class="ds-extra"><td class="time"></td><td><span class="chip chip-extra">${h}</span><div><b>${esc(v)}</b></div></td></tr>`;
+  html += `<div class="ds-title">The day</div><table class="ds-day">${dx.before ? xRow('Before school', dx.before) : ''}${entries.map(e => {
     if (titled(e.kind)) return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td>${kindChip(e.kind)}${e.changed ? ' <span class="small muted">changed</span>' : ''}${kindTitle(e.kind, e.name) ? `<div><b>${esc(e.name)}</b></div>` : ''}${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
     if (e.kind !== 'class') return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td><b>${esc(e.name)}</b>${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
     const l = e.lesson;
@@ -241,7 +285,7 @@ function viewDaySheet(d) {
       ${l?.parts.exit ? `<div class="small"><b>Exit ticket:</b> ${esc(l.parts.exit)}</div>` : ''}
       ${dsRems(d, e.blockId)}
       ${l ? linksHtml(l.links) : ''}</td></tr>`;
-  }).join('')}</table>`;
+  }).join('')}${dx.after ? xRow('After school', dx.after) : ''}</table>`;
   const next = E.nextSchoolDays(st, d, 1)[0];
   if (next && d >= t) {
     const ne = D.dayEntries(st, next, pl).filter(e => e.kind === 'class');
@@ -347,8 +391,10 @@ function viewAhead() {
       const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
       html += `<section class="wday ${d === t ? 'is-today' : ''}" data-day="${d}">
         <div class="whead"><b class="grow" data-act="openDay" data-date="${d}">${d === t ? 'Today · ' : ''}${esc(E.fmtDate(d))}${st.cycle.on && E.dayKey(st, d) ? ` <span class="muted small">Day ${E.dayKey(st, d)}</span>` : ''}</b>
-          ${d >= t ? `<button class="btn ghost sm" data-act="addSheet" data-date="${d}">+ Add</button>` : ''}</div>
-        ${entries.map(e => weekRow(e, d, t)).join('')}</section>`;
+          ${d >= t ? `<button class="btn ghost sm" data-act="dayExtras" data-date="${d}" aria-label="Note for the day, before or after school">📌</button><button class="btn ghost sm" data-act="addSheet" data-date="${d}">+ Add</button>` : ''}</div>
+        ${(() => { const x = E.dayExtras(st, d); return (x.note ? `<div class="wnote" ${d >= t ? `data-act="dayExtras" data-date="${d}"` : ''}>📌 ${esc(x.note)}</div>` : '') + (x.before ? extraRow('Before school', x.before, d, d < t) : ''); })()}
+        ${entries.map(e => weekRow(e, d, t)).join('')}
+        ${(() => { const x = E.dayExtras(st, d); return x.after ? extraRow('After school', x.after, d, d < t) : ''; })()}</section>`;
     }
     return html + '</div>';
   }
@@ -1280,6 +1326,7 @@ const A = {
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
   undo: () => undo(),
+  dayExtras: d => dayExtrasSheet(d.date),
   joinWith: d => {
     const bl = E.blocksFor(st, d.date), o = bl.find(b => b.id === d.with), k = bl.find(b => b.id === d.block);
     const x = E.joinBlocks(st, d.date, d.block, d.with);
@@ -1604,6 +1651,8 @@ document.addEventListener('submit', e => {
   ui.moreEdit = null; save(t ? 'Saved' : 'Notes removed'); refreshMore(d);
 });
 document.addEventListener('submit', e => {
+  const dx = e.target.closest('form[data-form="dayExtras"]');
+  if (dx) { e.preventDefault(); return saveDayExtras(dx); }
   const q = e.target.closest('form[data-form="slotQuick"]');
   if (q) { e.preventDefault(); return A.slotSave(q.dataset); }
   const f = e.target.closest('form[data-form="planType"]'); if (!f) return;
