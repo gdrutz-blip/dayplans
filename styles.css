@@ -102,7 +102,10 @@ dialog#sheet::backdrop { background: rgba(16,24,40,.45); }
 .actions .full { grid-column: 1 / -1; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + var(--safe-b));
   background: #1d2330; color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 20; font-size: 14px;
-  max-width: 90vw; }
+  max-width: 90vw; display: flex; align-items: center; gap: 12px; }
+#toast[hidden] { display: none; }
+.toast-undo { flex: none; background: transparent; color: #8fc1ff; border: 1px solid #8fc1ff; border-radius: 8px;
+  padding: 6px 12px; font: inherit; font-weight: 600; cursor: pointer; }
 .day-head { display: flex; justify-content: space-between; align-items: baseline; margin: 14px 4px 8px; }
 .day-head b { font-size: 16px; }
 table.mini { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -121,6 +124,7 @@ table.mini td { padding: 4px 2px; vertical-align: top; }
 .week { display: grid; gap: 10px; }
 .wday { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; transition: background .1s; }
 .wday.is-today { border-color: var(--brand); }
+.wrow.swap { outline: 2px dashed var(--brand); outline-offset: -2px; background: #eef4fb; }
 .wday.drop { background: #eef4fb; outline: 2px dashed var(--brand); outline-offset: -2px; }
 .whead { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; background: #f8f9fb; border-bottom: 1px solid var(--line); font-size: 14px; min-height: 40px; }
 .whead b { cursor: pointer; }
