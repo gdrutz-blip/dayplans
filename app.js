@@ -292,7 +292,7 @@ function blockCard(e, date, interactive, past) {
   const stateCls = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const key = `${date}:${b.id}`;
   return `<div class="card block ${stateCls}">
-    <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>
+    <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? `<span class="small muted">${b.joined ? 'joined, this day only' : 'this day only'}</span>` : ''}<span class="grow"></span>
       ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
     ${e.typed ? `<div class="lesson-title" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">${esc(e.typed)}</div><div class="small muted">Typed for this day${!past ? ' · tap to change' : ''}</div>`
       : l ? lessonBody(l, key) : !past && date >= today() ? `<button class="btn plan-type w100" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">✎ ${e.waitingFor ? 'Free period. Type a plan for it' : 'Type a plan for this period'}</button>${e.waitingFor ? `<div class="small muted" style="margin-top:4px">📅 ${esc(waitText(e.waitingFor))}.</div>`
@@ -354,7 +354,7 @@ function weekRow(e, d, t) {
   const s = E.timeRange(b.time)[0];
   const time = s === 9999 ? esc(b.time) : E.clock(s);
   const where = `data-block="${b.id}" data-date="${d}"`;
-  const tags = `${b.oneOff ? ' · this day only' : ''}${b.changed ? ' · changed' : ''}`;
+  const tags = `${b.oneOff ? (b.joined ? ` · joined, until ${E.clock(E.timeRange(b.time)[1])}` : ' · this day only') : ''}${b.changed ? ' · changed' : ''}`;
   if (!e.classId) {
     const name = E.blockName(b, st.dayNotes[d]?.[b.id]);
     const act = past ? '' : `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" ${where}`;
@@ -734,6 +734,7 @@ function blockMenu(blockId, date, lessonId) {
     ${cur.classId && date >= today() ? planBox(cur, date, l) : l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
     ${cur.classId ? moreBox(date, blockId, l?.id, date >= today()) : ''}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}` : ''}
+    ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
     ${cur.classId && date >= today() ? swapBox(cur, date) : ''}
     ${cur.classId && !E.dayPlanFor(st, date, blockId) && date >= today() ? moveBox(cur, date, lessonId) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
@@ -774,6 +775,15 @@ function savePlanType(f) {
   let msg = `${E.fmtDate(d.date)}: ${text}`;
   if (l && !typed) { const w = E.plan(st, today()).when[l.id]; msg += `. “${l.title}” moves to ${w ? E.fmtDate(w) : 'later'}`; }
   save(msg);
+}
+
+// ---------------- joining two periods into one long one (a test) ----------------
+function joinBox(cur, date) {
+  const nb = E.joinable(st, date, cur.id); if (!nb.length) return '';
+  const nm = b => b.classId ? E.className(st, b.classId) : E.blockName(b, st.dayNotes[date]?.[b.id]);
+  return `<div class="section-title">Make it one long period on ${esc(E.fmtDate(date))}</div>
+    <div class="daypick">${nb.map(b => `<button class="btn sm" data-act="joinWith" data-date="${date}" data-block="${cur.id}" data-with="${b.id}">Join with ${esc(b.time)} ${esc(nm(b))}</button>`).join('')}</div>
+    <p class="small muted">For a long test. ${esc(E.className(st, cur.classId))} gets both periods that day only. Tap it later to split them again.</p>`;
 }
 
 // ---------------- swapping two class periods for one day ----------------
@@ -859,12 +869,13 @@ function oneOffSheet(cur, date, lessonId) {
   const l = st.lessons[lessonId];
   const what = cur.classId ? E.className(st, cur.classId) : E.blockName(cur);
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
-    <p class="muted" style="margin-top:0">${esc(what)}, added for this day only.</p>
+    <p class="muted" style="margin-top:0">${esc(what)}, ${cur.joined ? 'periods joined into one' : 'added'} for this day only.</p>
     ${cur.classId && date >= today() ? planBox(cur, date, l) : ''}
     ${cur.classId ? moreBox(date, cur.id, l?.id, date >= today()) : ''}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, cur.id, { edit: date >= today(), open: true })}` : ''}
+    ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
-    <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}</button>
+    <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">${cur.joined ? 'Split back into the usual periods' : `Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}`}</button>
       <button class="btn full" data-act="closeSheet">Close</button></div>`);
 }
 
@@ -1240,6 +1251,14 @@ const A = {
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
   undo: () => undo(),
+  joinWith: d => {
+    const bl = E.blocksFor(st, d.date), o = bl.find(b => b.id === d.with), k = bl.find(b => b.id === d.block);
+    const x = E.joinBlocks(st, d.date, d.block, d.with);
+    if (!x) return toast('Those two periods can’t be joined.');
+    closeSheet();
+    const moved = o?.classId && o.classId !== k.classId ? ` ${E.className(st, o.classId)} carries on next class.` : '';
+    save(`${E.fmtDate(d.date)}: ${E.className(st, x.classId)} is one period, ${x.time}.${moved}`);
+  },
   swapWith: d => {
     const bl = E.blocksFor(st, d.date), a = bl.find(b => b.id === d.block), b = bl.find(b => b.id === d.with);
     if (!a || !b || !E.swapBlocks(st, d.date, d.block, d.with)) return toast('Those two periods can’t be swapped.');
@@ -1255,7 +1274,10 @@ const A = {
   mark: d => { const r = E.mark(st, ui.date, d.block, d.lesson, d.r); save(r === 'done' ? 'Done ✓' : r === 'notdone' ? 'Will repeat next class' : 'Cleared'); },
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
   moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
-  oneOffDel: d => { E.removeOneOff(st, d.date, d.block); closeSheet(); save('Removed. The usual timetable is back for that day.'); },
+  oneOffDel: d => {
+    const j = (st.extraBlocks[d.date] || []).find(x => x.id === d.block)?.joined;
+    E.removeOneOff(st, d.date, d.block); closeSheet(); save(j ? 'Split back into the usual periods.' : 'Removed. The usual timetable is back for that day.');
+  },
   addSheet: d => addSheet({ date: d.date }),
   addSave: () => {
     if (!add.date) return toast('Pick a day.');

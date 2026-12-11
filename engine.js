@@ -240,8 +240,9 @@ export function removeOneOff(st, date, id) {
   if (!st.extraBlocks[date].length) delete st.extraBlocks[date];
   const ov = st.overrides[date];
   if (ov) { for (const r of x.replaces || []) if (ov[r] === SKIP) delete ov[r]; if (!Object.keys(ov).length) delete st.overrides[date]; }
-  if (st.dayPlans?.[date]?.[id]) setDayPlan(st, date, id, '');
-  if (st.dayMore?.[date]?.[id]) setMore(st, date, id, null, '');
+  const back = x.joined && x.replaces?.[0];
+  if (st.dayPlans?.[date]?.[id]) { const t = st.dayPlans[date][id]; setDayPlan(st, date, id, ''); if (back) setDayPlan(st, date, back, t); }
+  if (st.dayMore?.[date]?.[id]) { const t = st.dayMore[date][id]; setMore(st, date, id, null, ''); if (back) setMore(st, date, back, null, t); }
   // Reminders on it go back to the block it replaced, so none are lost.
   const rem = st.reminders?.[date]?.[id];
   if (rem) {
@@ -251,6 +252,51 @@ export function removeOneOff(st, date, id) {
     if (!Object.keys(st.reminders[date]).length) delete st.reminders[date];
   }
 }
+// ---------- joining two periods into one long one for a day (a 100-minute test) ----------
+// The blocks right before and after this one that day, if they touch it (5 minutes or less apart)
+// and aren't a break.
+export function joinable(st, date, id) {
+  const bl = blocksFor(st, date).filter(b => timeRange(b.time)[1] != null);
+  const i = bl.findIndex(b => b.id === id); if (i < 0) return [];
+  const cur = bl[i], [cs, ce] = timeRange(cur.time), out = [];
+  const ok = b => b && !(!b.classId && kindOf(b) === 'break');
+  const prev = bl[i - 1], next = bl[i + 1];
+  if (ok(prev) && Math.abs(cs - timeRange(prev.time)[1]) <= 5) out.push(prev);
+  if (ok(next) && Math.abs(timeRange(next.time)[0] - ce) <= 5) out.push(next);
+  return out;
+}
+// Make the class period `keepId` take in the block `otherId` for one day. It becomes one block added for
+// that day, from the first start to the last end. The other block's class carries on from its next period,
+// and its reminders come along. Removing the joined block (Split) puts the two back.
+export function joinBlocks(st, date, keepId, otherId) {
+  const bl = blocksFor(st, date);
+  const k = bl.find(b => b.id === keepId), o = bl.find(b => b.id === otherId);
+  if (!k || !o || k.id === o.id || !k.classId) return null;
+  if (!joinable(st, date, keepId).some(b => b.id === otherId)) return null;
+  const [ks, ke] = timeRange(k.time), [os, oe] = timeRange(o.time);
+  const reps = [];
+  for (const b of [k, o]) {
+    clearMark(st, date, b.id);
+    if (b.oneOff) { // already a one-day block (say, joined before): take its place and what it replaced
+      const x = (st.extraBlocks[date] || []).find(x => x.id === b.id);
+      reps.push(...(x?.replaces || []));
+      st.extraBlocks[date] = st.extraBlocks[date].filter(x => x.id !== b.id);
+      if (!st.extraBlocks[date].length) delete st.extraBlocks[date];
+    } else reps.push(b.id);
+  }
+  const x = addOneOff(st, date, { time: `${clock(Math.min(ks, os))}–${clock(Math.max(ke, oe))}`, classId: k.classId }, reps);
+  x.joined = true;
+  // That day's typed plan and notes on the kept period carry over; reminders on either come along.
+  const moveKey = (k2, from) => {
+    const day = st[k2]?.[date]; if (!day || day[from] === undefined) return;
+    if (k2 === 'reminders') (day[x.id] ||= []).push(...day[from]); else if (day[x.id] === undefined) day[x.id] = day[from];
+    delete day[from];
+  };
+  for (const key of ['dayPlans', 'dayMore', 'reminders']) moveKey(key, k.id);
+  moveKey('reminders', o.id);
+  return x;
+}
+
 // The next school day after `date` that has a block for this class.
 export function nextClassDate(st, classId, date, limit = 90) {
   let d = addDays(date, 1);
