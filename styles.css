@@ -155,7 +155,7 @@ table.mini td { padding: 4px 2px; vertical-align: top; }
 .whead + .wrow, .whead + .wrow.slot { border-top: 0; }
 .whead .btn { flex: none; position: static; }
 .wrow.cls { border-left: 4px solid var(--c); padding-left: 8px; }
-.wrow.slot { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; min-height: 30px; padding-top: 3px; padding-bottom: 3px; color: var(--muted); font-size: 13px; background: #fcfcfd; }
+.wrow.slot { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; min-height: 40px; padding-top: 3px; padding-bottom: 3px; color: var(--muted); font-size: 13px; background: #fcfcfd; }
 .wrow.slot.kind-other { color: #3b4a5f; border-left: 4px solid var(--warn); }
 .wtime { font-size: 12px; color: var(--muted); min-width: 34px; }
 .wcls { font-size: 12px; font-weight: 600; color: var(--c); }

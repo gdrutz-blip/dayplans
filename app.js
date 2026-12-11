@@ -1,9 +1,9 @@
-import * as E from './engine.js';
-import * as S from './sync.js';
-import { fetchSheet } from './sheets.js';
-import * as T from './timetable.js';
-import * as D from './daysheet.js';
-import * as G from './guides.js';
+import * as E from './engine.js?v=17';
+import * as S from './sync.js?v=17';
+import { fetchSheet } from './sheets.js?v=17';
+import * as T from './timetable.js?v=17';
+import * as D from './daysheet.js?v=17';
+import * as G from './guides.js?v=17';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -446,7 +446,7 @@ function weekRow(e, d, t) {
   const tags = `${b.oneOff ? (b.joined ? ` · joined, until ${E.clock(E.timeRange(b.time)[1])}` : ' · this day only') : ''}${b.changed ? ' · changed' : ''}`;
   if (!e.classId) {
     const name = E.blockName(b, st.dayNotes[d]?.[b.id]);
-    const act = past ? '' : `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" ${where}`;
+    const act = past && b.oneOff ? '' : `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" ${where}`;
     const k = E.kindOf(b);
     if (b.dutyOff) return `<div class="wrow cls duty-row is-off" style="--c:var(--dutyc)" ${act}><span class="wtime">${time}</span>
     <div class="grow"><div class="wcls">Duty <span class="muted">· ${esc(name)}</span></div><div class="wtitle">${dutyOffLine(b)}</div></div></div>`;
@@ -535,7 +535,8 @@ function viewSetup() {
       <div class="grow">
         <select class="input" data-chg="blockCls" data-i="${i}">${classOpts(b)}</select>
         ${b.classId ? '' : `<input class="input" value="${esc(b.label)}" placeholder="Name (optional): ${namePh[E.kindOf(b)]}" data-chg="blockLabel" data-i="${i}" aria-label="Name">
-        <textarea class="input" rows="1" placeholder="Notes for every ${esc(E.dayName(st, wd))} (optional)" data-chg="blockNotes" data-i="${i}" aria-label="Notes">${esc(b.notes || '')}</textarea>`}
+        <textarea class="input" rows="1" placeholder="Notes for every ${esc(E.dayName(st, wd))} (optional)" data-chg="blockNotes" data-i="${i}" aria-label="Notes">${esc(b.notes || '')}</textarea>
+        <input class="input" value="${esc(b.duty || '')}" placeholder="Duty every ${esc(E.dayName(st, wd))} (optional): Yard duty" data-chg="blockDuty" data-i="${i}" aria-label="Duty">`}
       </div>
       <button class="btn sm" data-act="blockUp" data-i="${i}" aria-label="Move up">↑</button>
       <button class="btn sm danger" data-act="blockDel" data-i="${i}" aria-label="Remove">✕</button></div>`).join('')}
@@ -641,7 +642,7 @@ async function syncSheet({ quiet = false } = {}) {
 const sheet = () => $('#sheet');
 function openSheet(html) {
   $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal();
-  const pt = $('#ptIn') || $('#snName'); if (pt) { pt.focus(); pt.select(); } // ready to type over
+  const pt = $('#sheetBody [data-first]') || $('#ptIn') || $('#snName'); if (pt) { pt.focus(); pt.select(); } // ready to type over
 }
 function closeSheet() { if (sheet().open) sheet().close(); }
 sheet().addEventListener('click', e => { if (e.target === sheet()) closeSheet(); });
@@ -1078,7 +1079,7 @@ function slotSheet(blockId, date) {
   const weekly = weeklyOk ? `<label class="field">Notes for every ${esc(E.dayName(st, E.dayKey(st, date)))}<textarea id="snWeekly" rows="3" placeholder="${kind === 'prep' ? 'Photocopying, marking, email parents.' : 'Room, who to see, what to bring.'}">${esc(base.notes || '')}</textarea></label>` : '';
   const every = E.dayName(st, E.dayKey(st, date));
   const dd = st.dutyDay?.[date]?.[blockId] || {};
-  const duty = `<label class="field">Duty every ${esc(every)} (optional)<input id="snDuty" value="${esc(base.duty || '')}" placeholder="Yard duty, Hall duty" enterkeyhint="done"></label>
+  const duty = `<label class="field">Duty every ${esc(every)} (optional)<input id="snDuty" ${kind === 'break' ? 'data-first' : ''} value="${esc(base.duty || '')}" placeholder="Yard duty, Hall duty" enterkeyhint="done"></label>
     <p class="small muted" style="margin:-4px 0 10px">Shows as Duty on every ${esc(every)}, and in supply plans so the supply teacher covers it.</p>
     ${base.duty ? `<label class="check"><input type="checkbox" id="snDutyOff" ${dd.off ? 'checked' : ''}> No duty on ${esc(dayShort)} (swapped or cancelled)</label>
     <label class="field">Note (optional)<input id="snDutyNote" value="${esc(dd.note || '')}" placeholder="Swapped with Ms. Kirkby" enterkeyhint="done"></label>`
@@ -1648,6 +1649,7 @@ const CHG = {
     save();
   },
   blockNotes: (d, el) => { const b = st.timetable[ui.setupDay][d.i]; const v = el.value.trim(); if (v) b.notes = v; else delete b.notes; save('Saved'); },
+  blockDuty: (d, el) => { const b = st.timetable[ui.setupDay][d.i]; const v = el.value.trim(); if (v) b.duty = v; else delete b.duty; save('Saved'); },
   blockLabel: (d, el) => { st.timetable[ui.setupDay][d.i].label = el.value.trim(); save(); },
   supplyNotes: (d, el) => { st.supply.notes = el.value; save('Saved'); },
   spDayNote: (d, el) => { const v = el.value.trim(); if (v) st.supply.dayNotes[d.date] = v; else delete st.supply.dayNotes[d.date]; save('Saved'); },
