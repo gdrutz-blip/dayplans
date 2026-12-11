@@ -34,6 +34,7 @@ export function defaultState() {
     dayNotes: {}, // date -> {blockId: {label, notes}} : a name and notes for that one day only
     extraBlocks: {}, // date -> [{id,time,classId|null,kind,label,replaces:[blockId]}] : blocks added for one day only
     dayPlans: {}, // date -> {blockId: text} : what a class period does that day instead of a lesson ("Review cards")
+    dayMore: {}, // date -> {blockId: text} : more notes and links for a typed or free period that day
     reminders: {}, // date -> {blockId: [{id,text,done}]} : private reminders for one class on one day. Never in supply plans.
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
     anchors: [], // [{id,classId,date,label,lastLessonId,review}]
@@ -142,6 +143,32 @@ export function clock(min) { const h = Math.floor(min / 60) % 12 || 12; return `
 
 // ---------- one-day changes: added blocks and moved classes ----------
 export const SKIP = '@skip';
+// Swap two class periods for one day (Math at Language's time and Language at Math's). Each class keeps
+// its own lessons, since lessons follow the class, and that day's typed plan, notes and reminders go with it.
+// Swapping the same two again puts the day back.
+export function swapBlocks(st, date, aId, bId) {
+  const bl = blocksFor(st, date);
+  const a = bl.find(x => x.id === aId), b = bl.find(x => x.id === bId);
+  if (!a || !b || !a.classId || !b.classId || a.id === b.id) return false;
+  clearMark(st, date, aId); clearMark(st, date, bId);
+  const base = st.timetable[dayKey(st, date)] || [];
+  const setCls = (blk, cls) => {
+    if (blk.oneOff) { const x = (st.extraBlocks[date] || []).find(x => x.id === blk.id); if (x) x.classId = cls; return; }
+    const orig = base.find(x => x.id === blk.id);
+    const ov = (st.overrides[date] ||= {});
+    if (orig && orig.classId === cls) delete ov[blk.id]; else ov[blk.id] = cls;
+    if (!Object.keys(ov).length) delete st.overrides[date];
+  };
+  setCls(a, b.classId); setCls(b, a.classId);
+  for (const k of ['dayPlans', 'dayMore', 'reminders']) {
+    const day = st[k]?.[date]; if (!day) continue;
+    const va = day[aId], vb = day[bId];
+    delete day[aId]; delete day[bId];
+    if (vb !== undefined) day[aId] = vb;
+    if (va !== undefined) day[bId] = va;
+  }
+  return true;
+}
 // A typed plan for one class period on one day ("Review cards"). The period then takes no lesson,
 // so the class's lessons carry on from its next period. Empty text puts the planned lesson back.
 export function dayPlanFor(st, date, blockId) { return st.dayPlans?.[date]?.[blockId] || ''; }
@@ -151,6 +178,20 @@ export function setDayPlan(st, date, blockId, text) {
   st.dayPlans ||= {};
   if (t) (st.dayPlans[date] ||= {})[blockId] = t;
   else if (st.dayPlans[date]) { delete st.dayPlans[date][blockId]; if (!Object.keys(st.dayPlans[date]).length) delete st.dayPlans[date]; }
+  return t;
+}
+// More notes and links, shown only when you tap in (and in the supply plan). On a lesson they belong
+// to the lesson (l.more), so they move with it. On a typed or free period they belong to that day.
+export function moreFor(st, date, blockId, lessonId) {
+  return lessonId && st.lessons[lessonId] ? st.lessons[lessonId].more || '' : st.dayMore?.[date]?.[blockId] || '';
+}
+export function setMore(st, date, blockId, lessonId, text) {
+  const t = String(text || '').trim();
+  const l = lessonId && st.lessons[lessonId];
+  if (l) { if (t) l.more = t; else delete l.more; return t; }
+  st.dayMore ||= {};
+  if (t) (st.dayMore[date] ||= {})[blockId] = t;
+  else if (st.dayMore[date]) { delete st.dayMore[date][blockId]; if (!Object.keys(st.dayMore[date]).length) delete st.dayMore[date]; }
   return t;
 }
 // Private reminders on one block for one day ("Touch base with Alex"). Kept apart from dayNotes,
@@ -200,6 +241,7 @@ export function removeOneOff(st, date, id) {
   const ov = st.overrides[date];
   if (ov) { for (const r of x.replaces || []) if (ov[r] === SKIP) delete ov[r]; if (!Object.keys(ov).length) delete st.overrides[date]; }
   if (st.dayPlans?.[date]?.[id]) setDayPlan(st, date, id, '');
+  if (st.dayMore?.[date]?.[id]) setMore(st, date, id, null, '');
   // Reminders on it go back to the block it replaced, so none are lost.
   const rem = st.reminders?.[date]?.[id];
   if (rem) {
@@ -323,6 +365,7 @@ export function newLesson(st, classId, data, index) {
   const c = getClass(st, classId);
   const l = { id: uid(), classId, unitId: data.unitId || null, title: data.title || 'Untitled lesson', note: data.note || '',
     details: data.details || '', links: (data.links || []).map(x => ({ ...x })), done: null, extra: !!data.extra };
+  if (data.more) l.more = String(data.more);
   st.lessons[l.id] = l;
   const at = index == null ? c.order.length : Math.max(0, Math.min(index, c.order.length));
   c.order.splice(at, 0, l.id);

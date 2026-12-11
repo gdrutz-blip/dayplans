@@ -44,6 +44,7 @@ export function dayEntries(st, date, pl) {
       result: e.result,
       lesson: l ? { id: l.id, title: l.title, unit: (l.unitId && st.units[l.unitId]?.title) || '', note: l.note || '', details: l.details || '', links: l.links || [], parts: lessonParts(l.details) } : null,
       typed: e.typed || '',
+      more: E.moreFor(st, date, b.id, l ? l.id : null),
       empty: l ? '' : e.typed ? e.typed : wait ? `${wait.title} starts ${E.fmtDate(wait.startOn)}` : 'No lesson planned',
     };
   });
@@ -63,7 +64,7 @@ export function supplySnapshot(st, dates, pl) {
       date: d, dayKey: E.dayKey(st, d), cycle: !!st.cycle?.on, note: st.supply?.dayNotes?.[d] || '',
       blocks: dayEntries(st, d, pl).map(e => e.kind === 'class'
         ? { time: e.time, kind: 'class', cls: e.cls, color: e.color, title: e.lesson?.title || e.empty, unit: e.lesson?.unit || '',
-          note: e.lesson?.note || '', details: e.lesson?.details || '', links: e.lesson?.links || [] }
+          note: e.lesson?.note || '', details: e.lesson?.details || '', links: e.lesson?.links || [], ...(e.more ? { more: e.more } : {}) }
         // label: what supply links made before this version showed for a block that isn't a class.
         : { time: e.time, kind: e.kind, label: e.name, notes: e.notes.join('\n') }),
     })),
@@ -92,6 +93,7 @@ export function supplyText(snap) {
       if (p.exit) out.push(`   Exit ticket: ${p.exit}`);
       if (p.note) out.push(`   Note: ${p.note}`);
       if (p.other) out.push(...p.other.split('\n').map(s => '   ' + s));
+      if (b.more) out.push('   More notes:', ...b.more.split('\n').map(s => '     ' + s));
       for (const k of b.links || []) out.push(`   ${k.label}: ${k.url}`);
     }
   }
