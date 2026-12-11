@@ -30,8 +30,9 @@ export function defaultState() {
     cycle: { on: false, length: 5, anchorDate: null, anchorDay: 1 }, // Day 1-5 rotation instead of Mon-Fri
     sheet: { url: '', tabs: '', lastSync: 0, lastError: '' }, // live lesson list from a Google Sheet
     noSchool: [], // [{date,label}]
-    overrides: {}, // date -> {blockId: classId | '' (no class) | '@prep' | '@other'}
+    overrides: {}, // date -> {blockId: classId | '' (no class) | '@prep' | '@other' | '@skip' (not on that day)}
     dayNotes: {}, // date -> {blockId: {label, notes}} : a name and notes for that one day only
+    extraBlocks: {}, // date -> [{id,time,classId|null,kind,label,replaces:[blockId]}] : blocks added for one day only
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
     anchors: [], // [{id,classId,date,label,lastLessonId,review}]
     supply: { notes: '', shareId: null, live: false, days: 3 },
@@ -99,7 +100,7 @@ export function blocksFor(st, date) {
   if (key == null) return [];
   const base = st.timetable[key] || [];
   const ov = st.overrides[date] || {};
-  return base.map(b => {
+  const out = base.filter(b => ov[b.id] !== SKIP).map(b => {
     if (!(b.id in ov)) return b;
     const v = ov[b.id];
     if (v && v !== '@prep' && v !== '@other') return { ...b, classId: v, changed: true };
@@ -108,6 +109,68 @@ export function blocksFor(st, date) {
     if (!b.classId && kindOf(b) === kind) return { ...b, changed: true };
     return { ...b, classId: null, kind, label: '', notes: '', changed: true };
   });
+  // Blocks added for this day only go in by their start time.
+  for (const x of st.extraBlocks?.[date] || []) {
+    const t = timeRange(x.time)[0];
+    const at = out.findIndex(b => timeRange(b.time)[0] > t);
+    out.splice(at < 0 ? out.length : at, 0, { ...x, oneOff: true });
+  }
+  return out;
+}
+
+// ---------- times ----------
+// "1:50–3:30", "9:00 - 9:40am", "11:10am - 11:50am" -> [start, end] in minutes after midnight (end may be null).
+// School times with no am/pm: 1:00 to 6:59 are afternoon.
+export function timeRange(text) {
+  const out = [];
+  for (const m of String(text || '').matchAll(/(\d{1,2})[:.](\d{2})\s*(a\.?m|p\.?m)?/gi)) {
+    let h = Number(m[1]) % 24; const ap = (m[3] || '').toLowerCase();
+    if (ap.startsWith('p') && h < 12) h += 12; else if (ap.startsWith('a') && h === 12) h = 0; else if (!ap && h < 7) h += 12;
+    out.push(h * 60 + Number(m[2]));
+  }
+  return [out[0] ?? 9999, out[1] ?? null];
+}
+export function overlaps(a, b) {
+  const [s1, e1] = timeRange(a), [s2, e2] = timeRange(b);
+  if (s1 === 9999 || s2 === 9999) return false;
+  return s1 < (e2 ?? s2 + 1) && s2 < (e1 ?? s1 + 1);
+}
+// 13:50 -> "1:50"
+export function clock(min) { const h = Math.floor(min / 60) % 12 || 12; return `${h}:${String(min % 60).padStart(2, '0')}`; }
+
+// ---------- one-day changes: added blocks and moved classes ----------
+export const SKIP = '@skip';
+// Undo a Done / Not done tick on a block, for when the block changes.
+export function clearMark(st, date, blockId) {
+  const e = st.log[date]?.[blockId];
+  if (e) mark(st, date, blockId, e.l, null);
+}
+// Add a block for one day. replaces: ids of that day's timetable blocks it takes the place of (hidden that day).
+export function addOneOff(st, date, data, replaces = []) {
+  const x = { id: 'x' + uid(), time: data.time || '', classId: data.classId || null, label: data.label || '', kind: data.classId ? undefined : (data.kind || 'other'), replaces: [...replaces] };
+  if (!x.kind) delete x.kind;
+  (st.extraBlocks[date] ||= []).push(x);
+  if (replaces.length) {
+    const ov = st.overrides[date] ||= {};
+    for (const id of replaces) { clearMark(st, date, id); ov[id] = SKIP; }
+  }
+  return x;
+}
+// Remove a block added for one day, and put back the blocks it took the place of.
+export function removeOneOff(st, date, id) {
+  const list = st.extraBlocks[date] || [];
+  const x = list.find(b => b.id === id); if (!x) return;
+  clearMark(st, date, id);
+  st.extraBlocks[date] = list.filter(b => b.id !== id);
+  if (!st.extraBlocks[date].length) delete st.extraBlocks[date];
+  const ov = st.overrides[date];
+  if (ov) { for (const r of x.replaces || []) if (ov[r] === SKIP) delete ov[r]; if (!Object.keys(ov).length) delete st.overrides[date]; }
+}
+// The next school day after `date` that has a block for this class.
+export function nextClassDate(st, classId, date, limit = 90) {
+  let d = addDays(date, 1);
+  for (let i = 0; i < limit; i++, d = addDays(d, 1)) if (blocksFor(st, d).some(b => b.classId === classId)) return d;
+  return null;
 }
 
 // Simulate the plan forward from `today`.

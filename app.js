@@ -9,7 +9,7 @@ const $ = sel => document.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let st = loadLocal();
-const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'class', setupDay: 1, open: new Set() };
+const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set() };
 let syncState = 'local';
 let pushTimer = null, shareTimer = null;
 
@@ -22,6 +22,7 @@ function migrate(s) {
   out.cycle = { ...d.cycle, ...(s.cycle || {}) };
   out.sheet = { ...d.sheet, ...(s.sheet || {}) };
   out.dayNotes = { ...(s.dayNotes || {}) };
+  out.extraBlocks = { ...(s.extraBlocks || {}) };
   return E.migrateKinds(out);
 }
 function loadLocal() {
@@ -94,6 +95,7 @@ function render() {
   const main = $('#main');
   const y = window.scrollY;
   main.innerHTML = ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup })[ui.tab]();
+  document.body.classList.toggle('wide', ui.tab === 'ahead' && ui.ahead === 'day');
   window.scrollTo(0, y);
 }
 function syncLabel() {
@@ -108,7 +110,7 @@ function renderHeader() {
       ${isToday ? '' : '<button data-act="goToday">Today</button>'}
       <button data-act="day" data-n="1" aria-label="Next day">›</button>`;
   } else {
-    const title = { ahead: 'Next 3 school days', plans: 'Lesson plans', setup: 'Setup' }[ui.tab];
+    const title = { ahead: 'Week', plans: 'Lesson plans', setup: 'Setup' }[ui.tab];
     h.innerHTML = `<h1>${title}</h1><span class="sync">${syncLabel()}</span>`;
   }
 }
@@ -146,6 +148,7 @@ function viewToday() {
   if (!entries.length) return html + `<div class="empty">No blocks on this day's timetable.</div>`;
   const interactive = d === t;
   for (const e of entries) html += blockCard(e, d, interactive, d < t);
+  if (d >= t) html += `<button class="btn full-w" data-act="addSheet" data-date="${d}">+ Add a class or change for ${d === t ? 'today' : esc(E.fmtDate(d))}</button>`;
   if (interactive) {
     const teach = entries.filter(e => e.lessonId);
     const marked = teach.filter(e => e.result).length;
@@ -163,10 +166,11 @@ function slotCard(e, date, past) {
   const name = E.blockName(b, dn);
   const weekly = b.notes || '', daily = dn?.notes || '';
   const edit = !past && date >= today();
-  const btn = edit ? `<button class="btn ghost sm" data-act="slotSheet" data-block="${b.id}" data-date="${date}">${weekly || daily ? '✎ Notes' : '+ Note'}</button>` : '';
+  const btn = !edit ? '' : b.oneOff ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" aria-label="Options">⋯</button>`
+    : `<button class="btn ghost sm" data-act="slotSheet" data-block="${b.id}" data-date="${date}">${weekly || daily ? '✎ Notes' : '+ Note'}</button>`;
   if (kind === 'break' && !weekly && !daily && !b.changed) return `<div class="break"><span class="time">${esc(b.time)}</span><span class="grow">${esc(name)}</span>${btn}</div>`;
   return `<div class="slot kind-${kind}">
-    <div class="row"><span class="time">${esc(b.time)}</span><span class="slot-name">${esc(name)}</span>${b.changed ? '<span class="small muted">changed</span>' : ''}<span class="grow"></span>${btn}</div>
+    <div class="row"><span class="time">${esc(b.time)}</span><span class="slot-name">${esc(name)}</span>${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>${btn}</div>
     ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}
     ${daily ? `<div class="note">${weekly ? '<b>This day:</b> ' : ''}${esc(daily)}</div>` : ''}
   </div>`;
@@ -179,7 +183,7 @@ function blockCard(e, date, interactive, past) {
   const stateCls = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const key = `${date}:${b.id}`;
   return `<div class="card block ${stateCls}">
-    <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}<span class="grow"></span>
+    <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>
       ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
     ${l ? lessonBody(l, key) : e.waitingFor ? `<div class="lesson-title muted">No lesson planned</div><div class="small muted">📅 ${esc(waitText(e.waitingFor))}.</div>` : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
       ${!past ? `<button class="btn sm" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? '↻ Check my Sheet' : 'Import a unit'}</button>` : ''}`}
@@ -191,19 +195,33 @@ function blockCard(e, date, interactive, past) {
 }
 
 // ---------------- Ahead ----------------
+// The days the Week tab shows: 5 school days from ui.weekFrom (today unless moved with the arrows).
+function weekDays() {
+  const from = ui.weekFrom || today();
+  return E.nextSchoolDays(st, from, 5, true);
+}
 function viewAhead() {
   const t = today();
   const pl = E.plan(st, t);
-  const days = E.nextSchoolDays(st, t, 3);
+  const days = weekDays();
   if (!days.length) return `<div class="empty">Set up your timetable first.</div>`;
-  let html = `<div class="chips"><button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button>
-    <button class="${ui.ahead === 'day' ? 'on' : ''}" data-act="aheadMode" data-m="day">By day</button></div>`;
+  const span = `${E.fmtDate(days[0])} – ${E.fmtDate(days[days.length - 1])}`;
+  let html = `<div class="weeknav"><button class="btn sm" data-act="weekStep" data-n="-1" aria-label="Earlier days">‹</button>
+    <b class="grow" style="text-align:center">${esc(span)}</b>
+    ${ui.weekFrom && ui.weekFrom !== t ? '<button class="btn sm" data-act="weekStep" data-n="0">This week</button>' : ''}
+    <button class="btn sm" data-act="weekStep" data-n="1" aria-label="Later days">›</button></div>
+    <div class="chips"><button class="${ui.ahead === 'day' ? 'on' : ''}" data-act="aheadMode" data-m="day">By day</button>
+    <button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button></div>`;
   if (ui.ahead === 'day') {
+    html += `<p class="small muted" style="margin:0 4px 8px">Hold <b>⠿</b> and drag a lesson to another day, or tap a lesson to move it. Tap <b>+ Add</b> for a class that's only on one day. Later lessons in that class move along.</p><div class="week">`;
     for (const d of days) {
-      html += `<div class="day-head"><b>${esc(E.fmtDate(d, true))}</b></div>`;
-      for (const e of pl.days[d] || []) html += blockCard(e, d, false, false);
+      const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
+      html += `<section class="wday ${d === t ? 'is-today' : ''}" data-day="${d}">
+        <div class="whead"><b class="grow" data-act="openDay" data-date="${d}">${d === t ? 'Today · ' : ''}${esc(E.fmtDate(d))}${st.cycle.on && E.dayKey(st, d) ? ` <span class="muted small">Day ${E.dayKey(st, d)}</span>` : ''}</b>
+          ${d >= t ? `<button class="btn ghost sm" data-act="addSheet" data-date="${d}">+ Add</button>` : ''}</div>
+        ${entries.map(e => weekRow(e, d, t)).join('')}</section>`;
     }
-    return html;
+    return html + '</div>';
   }
   for (const c of st.classes) {
     const rows = days.flatMap(d => (pl.days[d] || []).filter(e => e.classId === c.id).map(e => ({ d, e })));
@@ -216,6 +234,27 @@ function viewAhead() {
       }).join('')}</table></div>`;
   }
   return html;
+}
+
+// One compact row in the Week tab. Class rows can be dragged (by ⠿) or tapped for the move menu.
+function weekRow(e, d, t) {
+  const b = e.block, past = d < t;
+  const s = E.timeRange(b.time)[0];
+  const time = s === 9999 ? esc(b.time) : E.clock(s);
+  const where = `data-block="${b.id}" data-date="${d}"`;
+  const tags = `${b.oneOff ? ' · this day only' : ''}${b.changed ? ' · changed' : ''}`;
+  if (!e.classId) {
+    const name = E.blockName(b, st.dayNotes[d]?.[b.id]);
+    const act = past ? '' : `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" ${where}`;
+    return `<div class="wrow slot kind-${E.kindOf(b)}" ${act}><span class="wtime">${time}</span><span class="grow">${esc(name)}<span class="small">${tags}</span></span></div>`;
+  }
+  const c = E.getClass(st, e.classId); const l = st.lessons[e.lessonId];
+  const title = l ? esc(l.title) : e.waitingFor ? `📅 ${esc(waitText(e.waitingFor))}` : '<span class="muted">No lesson planned</span>';
+  const state = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
+  return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
+    <span class="wtime">${time}</span>
+    <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div></div>
+    ${past ? '' : `<span class="grip" data-act="grip" ${where} data-lesson="${e.lessonId || ''}" aria-label="Drag to another day">⠿</span>`}</div>`;
 }
 
 // ---------------- Plans ----------------
@@ -511,11 +550,15 @@ function anchorSheet(id, classId) {
 }
 
 function blockMenu(blockId, date, lessonId) {
-  const base = (st.timetable[E.dayKey(st, date)] || []).find(b => b.id === blockId);
   const cur = E.blocksFor(st, date).find(b => b.id === blockId);
-  if (!base || !cur) return;
+  if (!cur) return;
+  if (cur.oneOff) return oneOffSheet(cur, date, lessonId);
+  const base = (st.timetable[E.dayKey(st, date)] || []).find(b => b.id === blockId);
+  if (!base) return;
   const l = st.lessons[lessonId];
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(base.time)}</h2>
+    ${l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
+    ${cur.classId && date >= today() ? moveBox(cur, date, lessonId) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
       <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
     <div class="section-title">Change this block for ${esc(E.fmtDate(date))} only</div>
@@ -527,6 +570,135 @@ function blockMenu(blockId, date, lessonId) {
     <div class="actions"><button class="btn primary" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
     ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : `<button class="btn" data-act="closeSheet">Cancel</button>`}</div>`);
 }
+
+// ---------------- moving a lesson to another day ----------------
+// The class's lessons fill its periods in order. So moving a lesson later frees its period (the lesson
+// goes to the class's next period), and moving it to a day without that class adds a period there.
+function moveBox(cur, date, lessonId) {
+  const name = E.className(st, cur.classId);
+  const next = E.nextClassDate(st, cur.classId, date);
+  const later = E.nextSchoolDays(st, date, 6).filter(d => !next || d <= next);
+  const earlier = []; for (let d = E.addDays(date, -1); d >= today() && earlier.length < 5; d = E.addDays(d, -1)) if (E.blocksFor(st, d).length) earlier.unshift(d);
+  const btn = (d, lab) => `<button class="btn sm" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${lessonId || ''}" data-to="${d}">${esc(lab || E.fmtDate(d))}</button>`;
+  return `<div class="section-title">Move this lesson</div>
+    ${next ? `<button class="btn primary w100" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${lessonId || ''}" data-to="${next}">Move to the next ${esc(name)} class, ${esc(E.fmtDate(next))}</button>` : ''}
+    ${later.length > 1 || earlier.length ? `<p class="small muted">Or pick a day. A day with no ${esc(name)} class gets one added.</p>
+      <div class="daypick">${earlier.map(d => btn(d)).join('')}${later.filter(d => d !== next).map(d => btn(d, `${E.fmtDate(d)} (+ add)`)).join('')}</div>` : ''}
+    <p class="small muted">Later ${esc(name)} lessons move along with it. To push it further, move it again from its new day.</p>`;
+}
+// Free a class period for one day: a timetable block becomes "<class> moved", a one-day block is removed.
+function freePeriod(S, date, blockId) {
+  const cur = E.blocksFor(S, date).find(b => b.id === blockId); if (!cur) return;
+  E.clearMark(S, date, blockId);
+  if (cur.oneOff) return E.removeOneOff(S, date, blockId);
+  (S.overrides[date] ||= {})[blockId] = '@other';
+  if (cur.classId) (S.dayNotes[date] ||= {})[blockId] = { ...(S.dayNotes[date]?.[blockId] || {}), label: `${E.className(S, cur.classId)} moved` };
+}
+function landedMsg(lessonId, classId, to) {
+  const l = st.lessons[lessonId];
+  const w = l ? E.plan(st, today()).when[lessonId] : E.nextClassDate(st, classId, today());
+  const msg = l ? `“${l.title}” is now ${w ? E.fmtDate(w) : 'not placed yet'}.` : `Moved. Next ${E.className(st, classId)} class: ${w ? E.fmtDate(w) : 'none'}.`;
+  return to && w && to > w ? `${msg} To push it further, move it again from there.` : msg;
+}
+function moveTo(date, blockId, lessonId, to) {
+  const cur = E.blocksFor(st, date).find(b => b.id === blockId);
+  if (!cur?.classId || !to || to === date) return;
+  if (to < today()) return toast('That day has already passed.');
+  if (!E.blocksFor(st, to).length) return toast(`${E.noSchoolLabel(st, to) || 'No timetable'} on ${E.fmtDate(to)}.`);
+  const next = E.nextClassDate(st, cur.classId, date);
+  const has = E.blocksFor(st, to).some(b => b.classId === cur.classId);
+  if (to > date && (has || (next && to >= next))) {
+    freePeriod(st, date, blockId); closeSheet(); save(landedMsg(lessonId, cur.classId, to)); return;
+  }
+  addSheet({ date: to, what: cur.classId, time: cur.time, free: { date, block: blockId } });
+}
+
+// A block added for one day: remove it (and put back what it replaced), or edit its lesson.
+function oneOffSheet(cur, date, lessonId) {
+  const l = st.lessons[lessonId];
+  const what = cur.classId ? E.className(st, cur.classId) : E.blockName(cur);
+  openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
+    <p class="muted" style="margin-top:0">${esc(what)}, added for this day only.</p>
+    ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
+    <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}</button>
+      <button class="btn full" data-act="closeSheet">Close</button></div>`);
+}
+
+// ---------------- adding a class or event for one day ----------------
+let add = null;
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const fromHHMM = v => { const [h, m] = String(v).split(':').map(Number); return h * 60 + (m || 0); };
+function addTime() {
+  if (!add.start) return '';
+  const s = E.clock(fromHHMM(add.start));
+  return add.end ? `${s}–${E.clock(fromHHMM(add.end))}` : s;
+}
+// The blocks it takes the place of: the ones ticked, or until then every block its time overlaps.
+function addReplaces() {
+  if (add.replaces) return new Set(add.replaces);
+  const t = addTime(); if (!t || !add.date) return new Set();
+  return new Set(E.blocksFor(st, add.date).filter(b => !b.oneOff && E.overlaps(t, b.time)).map(b => b.id));
+}
+function applyAdd(S) {
+  const reps = [...addReplaces()];
+  const free = add.free && add.freeOn && !(add.free.date === add.date && reps.includes(add.free.block)) ? add.free : null;
+  if (free) freePeriod(S, free.date, free.block);
+  const data = add.what.startsWith('@') ? { kind: add.what.slice(1), label: add.label.trim() } : { classId: add.what };
+  return E.addOneOff(S, add.date, { ...data, time: addTime() }, reps);
+}
+// What the change does to lessons, worked out on a copy: [text lines].
+function addEffects() {
+  if (!add.what || !add.start || !add.date || !E.blocksFor(st, add.date).length) return [];
+  const t = today();
+  const before = E.plan(st, t);
+  const sim = structuredClone(st);
+  const x = applyAdd(sim);
+  const after = E.plan(sim, t);
+  const lines = [];
+  const lessonAt = (d, id) => (before.days[d] || []).find(e => e.block.id === id);
+  const off = [...addReplaces()].map(id => [add.date, id]);
+  if (add.free && add.freeOn) off.push([add.free.date, add.free.block]);
+  for (const [d, id] of off) {
+    const e = lessonAt(d, id); if (!e?.lessonId) continue;
+    const w = after.when[e.lessonId];
+    lines.push(`${E.className(st, e.classId)}: “${st.lessons[e.lessonId].title}” moves to ${w ? E.fmtDate(w) : 'later'}`);
+  }
+  const ne = (after.days[add.date] || []).find(e => e.block.id === x.id);
+  if (ne?.lessonId) lines.push(`${E.className(st, ne.classId)}: “${st.lessons[ne.lessonId].title}” on ${E.fmtDate(add.date)}`);
+  return lines;
+}
+function addSheet(o = {}) {
+  const [s, e] = o.time ? E.timeRange(o.time) : [9999, null];
+  add = { date: o.date || ui.date, what: o.what || '', start: s !== 9999 ? hhmm(s) : '', end: e != null ? hhmm(e) : '', label: '', free: o.free || null, freeOn: !!o.free, replaces: null };
+  const opt = (v, t) => `<option value="${v}" ${add.what === v ? 'selected' : ''}>${esc(t)}</option>`;
+  openSheet(`<h2>Add for one day</h2>
+    <p class="small muted" style="margin-top:0">A class or event that isn't on your usual timetable, like gym moved to the end of the day.</p>
+    <label class="field">Day<input type="date" id="adDate" min="${today()}" value="${esc(add.date)}" data-chg="addField"></label>
+    <div class="row"><label class="field grow">From<input type="time" id="adStart" value="${esc(add.start)}" data-chg="addField"></label>
+      <label class="field grow">To<input type="time" id="adEnd" value="${esc(add.end)}" data-chg="addField"></label></div>
+    <label class="field">What<select id="adWhat" data-chg="addField"><option value="">Choose…</option>
+      <optgroup label="Classes">${st.classes.map(c => opt(c.id, `${c.subject} ${c.section}`)).join('')}</optgroup>
+      ${opt('@other', 'Other (assembly, trip, activity)')}${opt('@prep', 'Prep')}</select></label>
+    <div id="adDyn">${addDyn()}</div>
+    <div class="actions"><button class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="addSave">Add</button></div>`);
+}
+// The parts that change as the day, time or class change.
+function addDyn() {
+  const closed = add.date && !E.blocksFor(st, add.date).length;
+  if (closed) return `<div class="banner warn">${esc(E.noSchoolLabel(st, add.date) || 'No timetable')} on ${esc(E.fmtDate(add.date))}.</div>`;
+  const blocks = add.date ? E.blocksFor(st, add.date).filter(b => !b.oneOff) : [];
+  const reps = addReplaces();
+  const free = add.free && E.blocksFor(st, add.free.date).find(b => b.id === add.free.block);
+  const name = b => b.classId ? E.className(st, b.classId) : E.blockName(b, st.dayNotes[add.date]?.[b.id]);
+  const fx = addEffects();
+  return `${add.what.startsWith('@') ? `<label class="field">Name (optional)<input id="adLabel" value="${esc(add.label)}" placeholder="${add.what === '@prep' ? 'Prep' : 'Assembly, field trip…'}" data-chg="addLabel"></label>` : ''}
+    ${blocks.length ? `<div class="section-title">It takes the place of</div>
+      ${blocks.map(b => `<label class="check"><input type="checkbox" class="adRep" value="${b.id}" ${reps.has(b.id) ? 'checked' : ''} data-chg="addRep"> <span class="time">${esc(b.time)}</span> ${esc(name(b))}</label>`).join('')}
+      <p class="small muted">Untick everything to add it alongside the usual blocks.</p>` : ''}
+    ${free ? `<label class="check"><input type="checkbox" id="adFree" ${add.freeOn ? 'checked' : ''} data-chg="addFree"> Take ${esc(E.className(st, free.classId))} off ${esc(E.fmtDate(add.free.date))} (${esc(free.time)})</label>` : ''}
+    ${fx.length ? `<div class="banner info">${fx.map(esc).join('<br>')}</div>` : ''}`;
+}
+function addRefresh() { const box = $('#adDyn'); if (box) box.innerHTML = addDyn(); }
 
 function setDayNote(date, blockId, label, notes) {
   label = String(label || '').trim(); notes = String(notes || '').trim();
@@ -774,6 +946,30 @@ const A = {
   expandAll: () => { ui.open.has('all') ? ui.open.delete('all') : ui.open.add('all'); renderSupply(renderSupply.snap); },
   mark: d => { const r = E.mark(st, ui.date, d.block, d.lesson, d.r); save(r === 'done' ? 'Done ✓' : r === 'notdone' ? 'Will repeat next class' : 'Cleared'); },
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
+  moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
+  oneOffDel: d => { E.removeOneOff(st, d.date, d.block); closeSheet(); save('Removed. The usual timetable is back for that day.'); },
+  addSheet: d => addSheet({ date: d.date }),
+  addSave: () => {
+    if (!add.date) return toast('Pick a day.');
+    if (!E.blocksFor(st, add.date).length) return toast(`No school on ${E.fmtDate(add.date)}.`);
+    if (add.date < today()) return toast('Pick today or a later day.');
+    if (!add.start) return toast('Add the start time.');
+    if (add.end && fromHHMM(add.end) <= fromHHMM(add.start)) return toast('The end time should be after the start time.');
+    if (!add.what) return toast('Choose the class (or Other).');
+    const fx = addEffects();
+    const x = applyAdd(st);
+    const what = x.classId ? E.className(st, x.classId) : E.blockName(x);
+    closeSheet(); save([`Added ${what} on ${E.fmtDate(add.date)}.`, ...fx.filter(l => l.includes('moves to'))].join(' '));
+  },
+  grip: () => { if (Date.now() - (drag.endedAt || 0) > 400) toast('Hold ⠿ and drag it to another day.'); },
+  openDay: d => { ui.tab = 'today'; ui.date = d.date; render(); window.scrollTo(0, 0); },
+  weekStep: d => {
+    const n = Number(d.n), days = weekDays();
+    if (!n) ui.weekFrom = null;
+    else if (n > 0) ui.weekFrom = E.nextSchoolDays(st, days[days.length - 1], 1)[0] || ui.weekFrom;
+    else { let k = 0, x = days[0]; for (let i = 0; i < 60 && k < 5; i++) { x = E.addDays(x, -1); if (E.blocksFor(st, x).length) k++; } ui.weekFrom = x; }
+    render();
+  },
   insertExtra: d => {
     const l = st.lessons[d.lesson]; const c = E.getClass(st, l.classId);
     lessonSheet(null, { classId: c.id, index: c.order.indexOf(l.id) + (l.done ? 1 : 0), extra: true });
@@ -950,6 +1146,15 @@ async function authDo(fn) {
 }
 
 const CHG = {
+  addField: () => {
+    const was = [add.date, add.start, add.end].join();
+    add.date = $('#adDate').value; add.start = $('#adStart').value; add.end = $('#adEnd').value; add.what = $('#adWhat').value;
+    if ([add.date, add.start, add.end].join() !== was) add.replaces = null; // work out the overlap again
+    addRefresh();
+  },
+  addLabel: (d, el) => { add.label = el.value; },
+  addRep: () => { add.replaces = [...document.querySelectorAll('.adRep:checked')].map(x => x.value); addRefresh(); },
+  addFree: (d, el) => { add.freeOn = el.checked; addRefresh(); },
   ovSel: (d, el) => { const box = $('#ovNoteBox'); if (box) box.hidden = !el.value.startsWith('@'); },
   cycleOn: (d, el) => {
     st.cycle.on = el.checked;
@@ -1023,6 +1228,47 @@ document.addEventListener('change', e => {
   const el = e.target.closest('[data-chg]'); if (!el) return;
   const fn = CHG[el.dataset.chg]; if (fn) fn({ ...el.dataset }, el, e);
 });
+
+// ---------------- dragging a lesson to another day (Week tab) ----------------
+// Pointer events, so it works with a finger as well as a mouse. Only the ⠿ handle starts a drag,
+// so the page still scrolls normally everywhere else.
+const drag = { endedAt: 0 };
+function dropDay(x, y) { return document.elementFromPoint(x, y)?.closest('.wday') || null; }
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest('.grip'); if (!g || e.button > 0) return;
+  e.preventDefault();
+  const row = g.closest('.wrow'); const r = row.getBoundingClientRect();
+  const ghost = row.cloneNode(true);
+  Object.assign(ghost.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
+  ghost.classList.add('ghost'); document.body.appendChild(ghost);
+  row.classList.add('dragging');
+  Object.assign(drag, { on: true, row, ghost, dx: e.clientX - r.left, dy: e.clientY - r.top, y: e.clientY, over: null,
+    date: g.dataset.date, block: g.dataset.block, lesson: g.dataset.lesson, moved: false });
+  try { g.setPointerCapture(e.pointerId); } catch {}
+  const tick = () => { // scroll the page when the finger is near the top or bottom edge
+    if (!drag.on) return;
+    const edge = 70, h = window.innerHeight;
+    if (drag.y < edge) window.scrollBy(0, -12); else if (drag.y > h - edge - 70) window.scrollBy(0, 12);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+});
+document.addEventListener('pointermove', e => {
+  if (!drag.on) return;
+  drag.y = e.clientY; drag.moved = true;
+  drag.ghost.style.left = (e.clientX - drag.dx) + 'px'; drag.ghost.style.top = (e.clientY - drag.dy) + 'px';
+  const day = dropDay(e.clientX, e.clientY);
+  if (day !== drag.over) { drag.over?.classList.remove('drop'); day?.classList.add('drop'); drag.over = day; }
+});
+function endDrag(e, cancel) {
+  if (!drag.on) return;
+  drag.on = false; drag.endedAt = drag.moved ? Date.now() : 0;
+  drag.ghost.remove(); drag.row.classList.remove('dragging'); drag.over?.classList.remove('drop');
+  const day = cancel ? null : dropDay(e.clientX, e.clientY);
+  if (day && drag.moved && day.dataset.day !== drag.date) moveTo(drag.date, drag.block, drag.lesson, day.dataset.day);
+}
+document.addEventListener('pointerup', e => endDrag(e, false));
+document.addEventListener('pointercancel', e => endDrag(e, true));
 
 // ---------------- start ----------------
 async function start() {
