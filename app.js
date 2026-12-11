@@ -58,7 +58,9 @@ function toast(msg) {
 // ---------------- small builders ----------------
 const today = () => E.todayISO();
 const chip = cid => { const c = E.getClass(st, cid); return c ? `<span class="chip" style="background:${esc(c.color)}">${esc(c.subject)} ${esc(c.section)}</span>` : ''; };
-const unitTitle = l => (l?.unitId && st.units[l.unitId]?.title) || '';
+// Unit names often come from file names, so show underscores as spaces.
+const niceName = t => String(t || '').replace(/_+/g, ' ').trim();
+const unitTitle = l => niceName(l?.unitId && st.units[l.unitId]?.title);
 const linksHtml = links => links?.length ? `<div class="links">${links.map(k => `<a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label || E.linkLabel(k.url))}</a>`).join('')}</div>` : '';
 const shortDate = d => d && d > EARLIER ? E.fmtDate(d) : '';
 const waitText = id => { const l = st.lessons[id]; if (!l) return ''; const u = unitTitle(l);
@@ -301,7 +303,8 @@ function weekRow(e, d, t) {
     return `<div class="wrow slot kind-${E.kindOf(b)}" ${act}><span class="wtime">${time}</span><span class="grow">${esc(name)}<span class="small">${tags}</span></span></div>`;
   }
   const c = E.getClass(st, e.classId); const l = st.lessons[e.lessonId];
-  const title = l ? esc(l.title) : e.waitingFor ? `📅 ${esc(waitText(e.waitingFor))}` : '<span class="muted">No lesson planned</span>';
+  const w = !l && e.waitingFor && st.lessons[e.waitingFor];
+  const title = l ? esc(l.title) : w ? `<span class="muted">Free. Next lesson starts ${esc(E.fmtDate(w.startOn))}: ${esc(w.title)}</span>` : '<span class="muted">No lesson planned</span>';
   const state = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
     <span class="wtime">${time}</span>
@@ -333,7 +336,7 @@ function viewPlans() {
     const visible = seg.ids.filter(id => ui.showDone || !st.lessons[id].done);
     if (!visible.length) return;
     const u = st.units[seg.unitId];
-    html += `<div class="item unit-head" data-act="unitMenu" data-seg="${si}"><span class="grow">${esc(u?.title || 'Lessons')}</span><span class="when">${seg.ids.length} lessons ⋯</span></div>`;
+    html += `<div class="item unit-head" data-act="unitMenu" data-seg="${si}"><span class="grow">${esc(niceName(u?.title) || 'Lessons')}</span><span class="when">${seg.ids.length} lessons ⋯</span></div>`;
     for (const id of visible) {
       const l = st.lessons[id]; const n = c.order.indexOf(id) + 1;
       const when = l.done ? (l.done > EARLIER ? '✓ ' + E.fmtDate(l.done) : '✓') : (pl.when[id] ? E.fmtDate(pl.when[id]) : '');
@@ -848,9 +851,9 @@ function unitSheet(si) {
   const fromSheet = seg.ids.some(id => st.lessons[id]?.srcKey?.startsWith('sheet:'));
   const first = E.firstPendingInSegment(st, seg);
   const dateBox = first ? startDateBox(first, 'uStartOn') : '';
-  if (fromSheet) return openSheet(`<h2>${esc(u?.title || 'Lessons')}</h2>${dateBox}<p>This unit comes from your Google Sheet, so rename, reorder or delete it there and tap ↻ Sheet.</p>
+  if (fromSheet) return openSheet(`<h2>${esc(niceName(u?.title) || 'Lessons')}</h2>${dateBox}<p>This unit comes from your Google Sheet, so rename, reorder or delete it there and tap ↻ Sheet.</p>
     <div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
-  openSheet(`<h2>${esc(u?.title || 'Lessons')}</h2><p class="small muted">${seg.ids.length} lessons in ${esc(c.subject)} ${esc(c.section)}</p>
+  openSheet(`<h2>${esc(niceName(u?.title) || 'Lessons')}</h2><p class="small muted">${seg.ids.length} lessons in ${esc(c.subject)} ${esc(c.section)}</p>
     ${dateBox}
     ${u ? `<div class="section-title">Name and order</div><label class="field">Unit name<input id="uTitle" value="${esc(u.title)}"></label>` : ''}
     <div class="actions">
