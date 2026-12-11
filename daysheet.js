@@ -34,13 +34,13 @@ export function dayEntries(st, date, pl) {
     const dn = st.dayNotes?.[date]?.[b.id];
     if (!e.classId) {
       const kind = E.kindOf(b);
-      return { time: b.time, kind, name: E.blockName(b, dn), notes: [b.notes, dn?.notes].filter(Boolean), changed: !!b.changed };
+      return { time: b.time, kind, name: E.blockName(b, dn), notes: [b.notes, dn?.notes].filter(Boolean), changed: !!(b.changed || b.oneOff) };
     }
     const c = E.getClass(st, e.classId);
     const l = st.lessons[e.lessonId];
     const wait = e.waitingFor && st.lessons[e.waitingFor];
     return {
-      time: b.time, kind: 'class', classId: e.classId, cls: c ? `${c.subject} ${c.section}` : '', color: c?.color, changed: !!b.changed,
+      time: b.time, kind: 'class', classId: e.classId, cls: c ? `${c.subject} ${c.section}` : '', color: c?.color, changed: !!(b.changed || b.oneOff),
       result: e.result,
       lesson: l ? { id: l.id, title: l.title, unit: (l.unitId && st.units[l.unitId]?.title) || '', note: l.note || '', details: l.details || '', links: l.links || [], parts: lessonParts(l.details) } : null,
       empty: l ? '' : wait ? `${wait.title} starts ${E.fmtDate(wait.startOn)}` : 'No lesson planned',

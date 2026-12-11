@@ -992,6 +992,7 @@ function supplySheet(date) {
       <button class="btn primary full" data-act="spShare" ${dates.length ? '' : 'disabled'}>Share supply plan link</button>
       <button class="btn" data-act="spCopy" ${dates.length ? '' : 'disabled'}>Copy as text</button>
       <button class="btn" data-act="spOpen" ${dates.length ? '' : 'disabled'}>Open or print</button>
+      <button class="btn ghost full" data-act="closeSheet">Done</button>
     </div>`);
 }
 async function supplyUrl(snap) { return `${location.origin}${location.pathname}#supply=${await encodeSnap(snap)}`; }
