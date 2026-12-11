@@ -48,6 +48,10 @@ nav#tabs button.on { color: var(--brand); font-weight: 600; }
 .duty-card { border-left: 5px solid var(--dutyc); }
 .duty-card .lesson-title[data-act] { cursor: pointer; }
 tr.ds-duty td { background: #fdecea; }
+.duty-off { color: var(--muted, #5f6b7a); font-weight: 400; }
+.duty-off s { color: var(--dutyc); }
+.duty-card.is-off { border-left-style: dashed; opacity: .8; }
+.duty-row.is-off { opacity: .75; }
 .chip-gap { flex: 0 0 8px; }
 .wday.is-off { opacity: .75; }
 .wnote.off { background: #f2f4f7; color: var(--muted, #5f6b7a); border-top: 0; }
