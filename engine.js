@@ -108,11 +108,11 @@ export function blocksFor(st, date) {
   const out = base.filter(b => ov[b.id] !== SKIP).map(b => {
     if (!(b.id in ov)) return b;
     const v = ov[b.id];
-    if (v && v !== '@prep' && v !== '@other') return { ...b, classId: v, changed: true };
+    if (v && v !== '@prep' && v !== '@other') return { ...b, classId: v, duty: '', changed: true };
     // '' = no class this day: a class becomes Other, a Prep or Other block stays as it is.
     const kind = v === '@prep' ? 'prep' : v === '@other' ? 'other' : b.classId ? 'other' : kindOf(b);
     if (!b.classId && kindOf(b) === kind) return { ...b, changed: true };
-    return { ...b, classId: null, kind, label: '', notes: '', changed: true };
+    return { ...b, classId: null, kind, label: '', notes: '', duty: '', changed: true }; // a duty goes with the usual block
   });
   // Blocks added for this day only go in by their start time.
   for (const x of st.extraBlocks?.[date] || []) {
@@ -221,25 +221,33 @@ export function removeReminder(st, date, blockId, id) {
 // The day's own before / after school wins. Saved empty for one day, it hides the weekly one that day.
 export function dayExtras(st, date) {
   const d = st.dayTop?.[date] || {}, w = st.weekTop?.[weekday(date)] || {};
-  const pick = k => (k in d ? d[k] : w[k]) || '';
+  const key = st.cycle?.on ? dayKey(st, date) : null, c = key != null ? st.weekTop?.['c' + key] || {} : {};
+  // This day's own, then every cycle day (Day 1), then every weekday (Fri).
+  const pick = k => (k in d ? d[k] : c[k] || w[k]) || '';
+  const how = k => k in d ? '' : c[k] ? 'cycle' : w[k] ? 'weekday' : '';
   return { note: d.note || '', before: pick('before'), after: pick('after'),
-    beforeWeekly: !('before' in d) && !!w.before, afterWeekly: !('after' in d) && !!w.after,
-    weeklyBefore: w.before || '', weeklyAfter: w.after || '' };
+    beforeWeekly: how('before') === 'weekday', afterWeekly: how('after') === 'weekday',
+    beforeCycle: how('before') === 'cycle', afterCycle: how('after') === 'cycle', cycleKey: key };
 }
-// v: {note, before, after, beforeEvery, afterEvery}. Every: save it for every week on this weekday.
+// v: {note, before, after, beforeEvery, afterEvery}. Every: 'weekday' (every Fri), 'cycle' (every Day 1), or ''
+// (true counts as 'weekday') for this day only.
 export function setDayExtras(st, date, v) {
   st.dayTop ||= {}; st.weekTop ||= {};
-  const wd = weekday(date), d = { ...(st.dayTop[date] || {}) }, w = { ...(st.weekTop[wd] || {}) };
+  const wd = weekday(date), key = st.cycle?.on ? dayKey(st, date) : null;
+  const d = { ...(st.dayTop[date] || {}) }, w = { ...(st.weekTop[wd] || {}) };
+  const ck = key != null ? 'c' + key : null, c = ck ? { ...(st.weekTop[ck] || {}) } : {};
   const t = x => String(x || '').trim();
   if (t(v.note)) d.note = t(v.note); else delete d.note;
   for (const k of ['before', 'after']) {
-    const val = t(v[k]);
-    if (v[k + 'Every']) { if (val) w[k] = val; else delete w[k]; delete d[k]; }
-    else if (val === (w[k] || '')) delete d[k]; // same as every week: nothing special that day
-    else d[k] = val; // this day only (empty hides the weekly one that day)
+    const val = t(v[k]), every = v[k + 'Every'] === true ? 'weekday' : v[k + 'Every'];
+    if (every === 'cycle' && ck) { if (val) c[k] = val; else delete c[k]; delete d[k]; continue; }
+    if (every === 'weekday') { if (val) w[k] = val; else delete w[k]; if (ck && c[k] && !val) delete c[k]; delete d[k]; continue; }
+    if (val === (c[k] || w[k] || '')) delete d[k]; // same as every week: nothing special that day
+    else d[k] = val; // this day only (empty hides the repeating one that day)
   }
   if (Object.keys(d).length) st.dayTop[date] = d; else delete st.dayTop[date];
   if (Object.keys(w).length) st.weekTop[wd] = w; else delete st.weekTop[wd];
+  if (ck) { if (Object.keys(c).length) st.weekTop[ck] = c; else delete st.weekTop[ck]; }
 }
 
 // Undo a Done / Not done tick on a block, for when the block changes.
