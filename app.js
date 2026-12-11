@@ -47,7 +47,7 @@ function save(msg) {
 }
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 2600);
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, Math.max(2600, msg.length * 55));
 }
 
 // ---------------- small builders ----------------
@@ -56,6 +56,23 @@ const chip = cid => { const c = E.getClass(st, cid); return c ? `<span class="ch
 const unitTitle = l => (l?.unitId && st.units[l.unitId]?.title) || '';
 const linksHtml = links => links?.length ? `<div class="links">${links.map(k => `<a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label || E.linkLabel(k.url))}</a>`).join('')}</div>` : '';
 const shortDate = d => d && d > EARLIER ? E.fmtDate(d) : '';
+const waitText = id => { const l = st.lessons[id]; if (!l) return ''; const u = unitTitle(l);
+  return `${u ? `${u}: ` : ''}“${l.title}” starts ${E.fmtDate(l.startOn)}`; };
+const holdTag = l => l && !l.done && l.startOn && l.startOn > today() ? `<span class="start-tag">📅 from ${esc(E.fmtDate(l.startOn))}</span>` : '';
+
+// The "Start on a date" box, used in the lesson and unit sheets. firstId: the lesson that gets the date.
+function startDateBox(firstId, act, extra = '') {
+  const l = st.lessons[firstId]; if (!l) return '';
+  const c = E.getClass(st, l.classId);
+  const also = E.matchingLessons(st, firstId, { wholeUnit: act === 'uStartOn' });
+  return `<div class="section-title">Start on a date</div>
+    <p class="small muted">${act === 'uStartOn' ? 'This unit' : 'This lesson'} and every lesson after it in ${esc(c.subject)} ${esc(c.section)} wait until this date. Earlier lessons stay where they are.</p>
+    ${l.startOn ? `<div class="banner info">Starts ${esc(E.fmtDate(l.startOn, true))} or the next ${esc(c.subject)} ${esc(c.section)} class after it.</div>` : ''}
+    <div class="row"><input class="input grow" type="date" id="startDate" min="${today()}" value="${esc(l.startOn || '')}" aria-label="Start date">
+      <button class="btn primary" data-act="${act}" data-id="${firstId}" ${extra}>Set date</button></div>
+    ${also.length ? `<label class="check"><input type="checkbox" id="startAlso" checked> Same date for ${also.map(id => esc(E.className(st, st.lessons[id].classId))).join(', ')}</label>` : ''}
+    ${l.startOn ? `<button class="btn ghost sm" data-act="startClear" data-id="${firstId}" data-unit="${act === 'uStartOn' ? 1 : 0}">Remove the date (start as soon as it's next)</button>` : ''}`;
+}
 
 function lessonBody(l, key, { showLinks = true } = {}) {
   if (!l) return '';
@@ -148,7 +165,7 @@ function blockCard(e, date, interactive, past) {
   return `<div class="card block ${stateCls}">
     <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}<span class="grow"></span>
       ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
-    ${l ? lessonBody(l, key) : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
+    ${l ? lessonBody(l, key) : e.waitingFor ? `<div class="lesson-title muted">No lesson planned</div><div class="small muted">📅 ${esc(waitText(e.waitingFor))}.</div>` : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
       ${!past ? `<button class="btn sm" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? '↻ Check my Sheet' : 'Import a unit'}</button>` : ''}`}
     ${past && l ? `<div class="small" style="margin-top:6px">${e.result === 'done' ? '✅ Done' : e.result === 'notdone' ? '↻ Not done (repeated next class)' : ''}</div>` : ''}
     ${interactive && l ? `<div class="seg">
@@ -179,7 +196,7 @@ function viewAhead() {
       <button class="btn ghost sm" data-act="plansFor" data-cls="${c.id}">Plan ›</button></div>
       <table class="mini">${rows.map(({ d, e }) => {
         const l = st.lessons[e.lessonId];
-        return `<tr><td class="when" style="width:84px">${esc(E.fmtDate(d))}</td><td>${l ? `<b>${esc(l.title)}</b>${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}${linksHtml(l.links)}` : '<span class="muted">No lessons left</span>'}</td></tr>`;
+        return `<tr><td class="when" style="width:84px">${esc(E.fmtDate(d))}</td><td>${l ? `<b>${esc(l.title)}</b>${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}${linksHtml(l.links)}` : (e.waitingFor ? `<span class="muted">📅 ${esc(waitText(e.waitingFor))}</span>` : '<span class="muted">No lessons left</span>')}</td></tr>`;
       }).join('')}</table></div>`;
   }
   return html;
@@ -215,12 +232,12 @@ function viewPlans() {
       const when = l.done ? (l.done > EARLIER ? '✓ ' + E.fmtDate(l.done) : '✓') : (pl.when[id] ? E.fmtDate(pl.when[id]) : '');
       html += `<div class="item ${l.done ? 'done' : ''}" data-act="editLesson" data-id="${id}">
         <span class="num">${n}</span>
-        <div class="grow"><div><b>${esc(l.title)}</b>${l.extra ? '<span class="extra-tag">extra</span>' : ''}${l.links?.length ? ` <span class="small muted">📎${l.links.length}</span>` : ''}</div>
+        <div class="grow"><div><b>${esc(l.title)}</b>${l.extra ? '<span class="extra-tag">extra</span>' : ''}${holdTag(l)}${l.links?.length ? ` <span class="small muted">📎${l.links.length}</span>` : ''}</div>
         ${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}</div>
         <span class="when">${esc(when)}</span></div>`;
     }
   });
-  html += '</div><p class="small muted">Dates are projections from your timetable. Tap a lesson to edit, move, swap or add links.</p>';
+  html += '</div><p class="small muted">Dates are projections from your timetable. Tap a lesson to edit, move, swap, add links or start it on a date. Tap a unit name to start the whole unit on a date.</p>';
   return html;
 }
 
@@ -376,6 +393,7 @@ function renderLessonSheet() {
       <div class="small muted" style="margin-top:4px">In Google Drive: ⋮ → Share → Copy link, then paste here.</div>`}</div>
     <label class="check"><input type="checkbox" id="lExtra" ${data.extra ? 'checked' : ''}> Extra lesson (review, catch-up)</label>
     <div class="actions"><button class="btn" data-act="closeSheet">${fromSheet ? 'Close' : 'Cancel'}</button>${fromSheet ? '' : '<button class="btn primary" data-act="lSave">Save</button>'}</div>
+    ${id && !data.done ? startDateBox(id, 'lStartOn') : ''}
     ${id ? `<div class="section-title">${fromSheet ? 'Progress and extras' : 'Move and change order'}</div>
     <div class="actions">
       ${fromSheet ? '' : `<button class="btn" data-act="lMove" data-dir="-1">↑ Earlier</button><button class="btn" data-act="lMove" data-dir="1">↓ Later</button>`}
@@ -490,10 +508,13 @@ function unitSheet(si) {
   const u = st.units[seg.unitId];
   const others = st.classes.filter(x => x.id !== c.id);
   const fromSheet = seg.ids.some(id => st.lessons[id]?.srcKey?.startsWith('sheet:'));
-  if (fromSheet) return openSheet(`<h2>${esc(u?.title || 'Lessons')}</h2><p>This unit comes from your Google Sheet, so rename, reorder or delete it there and tap ↻ Sheet.</p>
+  const first = E.firstPendingInSegment(st, seg);
+  const dateBox = first ? startDateBox(first, 'uStartOn') : '';
+  if (fromSheet) return openSheet(`<h2>${esc(u?.title || 'Lessons')}</h2>${dateBox}<p>This unit comes from your Google Sheet, so rename, reorder or delete it there and tap ↻ Sheet.</p>
     <div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
   openSheet(`<h2>${esc(u?.title || 'Lessons')}</h2><p class="small muted">${seg.ids.length} lessons in ${esc(c.subject)} ${esc(c.section)}</p>
-    ${u ? `<label class="field">Unit name<input id="uTitle" value="${esc(u.title)}"></label>` : ''}
+    ${dateBox}
+    ${u ? `<div class="section-title">Name and order</div><label class="field">Unit name<input id="uTitle" value="${esc(u.title)}"></label>` : ''}
     <div class="actions">
       ${u ? '<button class="btn primary full" data-act="uRename">Save name</button>' : ''}
       <button class="btn" data-act="uMove" data-seg="${si}" data-dir="-1">↑ Teach earlier</button>
@@ -668,6 +689,21 @@ function renderSupply(snap) {
   renderSupply.snap = snap;
 }
 
+// ---------------- start dates ----------------
+function startedMsg(ids, lead) {
+  const pl = E.plan(st, today());
+  const parts = ids.map(id => { const w = pl.when[id]; return `${E.className(st, st.lessons[id].classId)} ${w ? E.fmtDate(w) : 'not placed yet'}`; });
+  return `${lead} First class: ${parts.join(', ')}`;
+}
+function setStart(id, wholeUnit) {
+  const date = $('#startDate').value;
+  if (!date) return toast('Pick a date first.');
+  if (date <= today()) return toast('Pick a date after today.');
+  const ids = [id, ...($('#startAlso')?.checked ? E.matchingLessons(st, id, { wholeUnit }) : [])];
+  E.setStartDate(st, ids, date);
+  closeSheet(); save(startedMsg(ids, `Starts ${E.fmtDate(date)}.`));
+}
+
 // ---------------- actions ----------------
 const A = {
   tab: d => { ui.tab = d.tab; if (d.tab === 'today') ui.date = today(); render(); window.scrollTo(0, 0); },
@@ -767,6 +803,11 @@ const A = {
   lDelete: (d, el) => {
     if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Tap again to delete'; return; }
     E.deleteLesson(st, draft.id); closeSheet(); save('Lesson deleted');
+  },
+  lStartOn: d => setStart(d.id, false), uStartOn: d => setStart(d.id, true),
+  startClear: d => {
+    const ids = [d.id, ...($('#startAlso')?.checked ? E.matchingLessons(st, d.id, { wholeUnit: d.unit === '1' }) : [])];
+    E.setStartDate(st, ids, null); closeSheet(); save(startedMsg(ids, 'Date removed.'));
   },
   newAnchor: d => anchorSheet(null, d.cls),
   editAnchor: d => anchorSheet(d.id),

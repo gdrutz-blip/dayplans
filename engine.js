@@ -103,6 +103,9 @@ export function plan(st, today, horizon = 200) {
       const q = queues[b.classId] || [];
       const idx = q.findIndex(id => !used.has(id));
       if (idx < 0) { out.push({ block: b, classId: b.classId, lessonId: null }); continue; }
+      // A lesson with a start date waits for it, and every lesson after it waits too.
+      const hold = st.lessons[q[idx]].startOn;
+      if (hold && hold > d) { out.push({ block: b, classId: b.classId, lessonId: null, waitingFor: q[idx] }); continue; }
       const id = q.splice(idx, 1)[0];
       used.add(id);
       if (!when[id]) when[id] = d;
@@ -135,6 +138,7 @@ export function anchorStatus(st, a, today, pl) {
     for (const e of pl.days[d] || []) {
       if (e.classId !== a.classId) continue;
       if (d === today && e.result) continue; // already used today
+      if (e.waitingFor) continue; // held back by a start date, so not a class you can teach in
       blockDates.push(d);
     }
   }
@@ -213,6 +217,39 @@ export function copyLessonsTo(st, ids, toClassId, unitTitle, index) {
     if (at != null) at++;
     return l;
   });
+}
+
+// ---------- start dates ----------
+// The same lesson in other classes (e.g. Science 8A and 8B): same unit name, and the same title or the
+// same imported lesson (so a lesson renamed in one class still matches). With wholeUnit, it is the
+// first lesson not done yet in that class's unit of the same name.
+export function matchingLessons(st, lessonId, { wholeUnit = false } = {}) {
+  const l = st.lessons[lessonId]; if (!l) return [];
+  const ut = norm(st.units[l.unitId]?.title), tt = norm(l.title);
+  const key = l.srcKey ? l.srcKey.slice(l.srcKey.indexOf(':') + 1) : null;
+  const out = [];
+  for (const c of st.classes) {
+    if (c.id === l.classId) continue;
+    const id = c.order.find(id => {
+      const m = st.lessons[id];
+      if (!m || m.done || norm(st.units[m.unitId]?.title) !== ut) return false;
+      if (wholeUnit) return true;
+      return norm(m.title) === tt || (key && m.srcKey && m.srcKey.slice(m.srcKey.indexOf(':') + 1) === key);
+    });
+    if (id) out.push(id);
+  }
+  return out;
+}
+// First lesson of a unit segment that isn't done yet.
+export function firstPendingInSegment(st, seg) {
+  return seg?.ids.find(id => st.lessons[id] && !st.lessons[id].done) || null;
+}
+// date: 'YYYY-MM-DD' to hold the lesson (and everything after it) until then, or null to clear.
+export function setStartDate(st, ids, date) {
+  for (const id of ids) {
+    const l = st.lessons[id]; if (!l) continue;
+    if (date) l.startOn = date; else delete l.startOn;
+  }
 }
 
 // ---------- marking ----------

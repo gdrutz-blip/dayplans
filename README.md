@@ -5,6 +5,7 @@ A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught 
 - **Today**: each block from your timetable with its next lesson, links and a Done / Not done button. Not done lessons come back next class. Every class moves on its own.
 - **Next 3 days**: what's coming, by subject or by day.
 - **Plans**: each class's lesson list with projected dates, date anchors ("Dec 16 unit test") that show whether you're on track and when teaching must stop for review, insert extra lessons, reorder, swap, copy to the other section.
+- **Start on a date**: hold a unit or lesson until a date ("Water Systems starts Jan 4"). Tap the unit name (or a lesson) in Plans, pick the date, and that lesson and everything after it in the class waits, on that class's own periods, skipping PA days and holidays. Earlier lessons stay put, and the same unit in the other section can get the same date.
 - **Supply link**: a read-only page with the short plan and an expand button for full instructions and files. No student names or personal info anywhere.
 - **Day 1–5 cycle**: the timetable follows the board's rotating days and skips PA days and holidays.
 
