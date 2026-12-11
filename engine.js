@@ -33,6 +33,7 @@ export function defaultState() {
     overrides: {}, // date -> {blockId: classId | '' (no class) | '@prep' | '@other' | '@skip' (not on that day)}
     dayNotes: {}, // date -> {blockId: {label, notes}} : a name and notes for that one day only
     extraBlocks: {}, // date -> [{id,time,classId|null,kind,label,replaces:[blockId]}] : blocks added for one day only
+    reminders: {}, // date -> {blockId: [{id,text,done}]} : private reminders for one class on one day. Never in supply plans.
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
     anchors: [], // [{id,classId,date,label,lastLessonId,review}]
     supply: { notes: '', shareId: null, live: false, days: 3 },
@@ -140,6 +141,27 @@ export function clock(min) { const h = Math.floor(min / 60) % 12 || 12; return `
 
 // ---------- one-day changes: added blocks and moved classes ----------
 export const SKIP = '@skip';
+// Private reminders on one block for one day ("Touch base with Alex"). Kept apart from dayNotes,
+// because dayNotes on Prep and Other blocks go to the supply teacher and these never do.
+export function remindersFor(st, date, blockId) { return st.reminders?.[date]?.[blockId] || []; }
+export function addReminder(st, date, blockId, text) {
+  const t = String(text || '').trim(); if (!t) return null;
+  st.reminders ||= {};
+  const r = { id: uid(), text: t, done: false };
+  ((st.reminders[date] ||= {})[blockId] ||= []).push(r);
+  return r;
+}
+export function toggleReminder(st, date, blockId, id) {
+  const r = remindersFor(st, date, blockId).find(r => r.id === id);
+  if (r) r.done = !r.done;
+  return r;
+}
+export function removeReminder(st, date, blockId, id) {
+  const day = st.reminders?.[date]; if (!day?.[blockId]) return;
+  day[blockId] = day[blockId].filter(r => r.id !== id);
+  if (!day[blockId].length) delete day[blockId];
+  if (!Object.keys(day).length) delete st.reminders[date];
+}
 // Undo a Done / Not done tick on a block, for when the block changes.
 export function clearMark(st, date, blockId) {
   const e = st.log[date]?.[blockId];
@@ -165,6 +187,14 @@ export function removeOneOff(st, date, id) {
   if (!st.extraBlocks[date].length) delete st.extraBlocks[date];
   const ov = st.overrides[date];
   if (ov) { for (const r of x.replaces || []) if (ov[r] === SKIP) delete ov[r]; if (!Object.keys(ov).length) delete st.overrides[date]; }
+  // Reminders on it go back to the block it replaced, so none are lost.
+  const rem = st.reminders?.[date]?.[id];
+  if (rem) {
+    delete st.reminders[date][id];
+    const to = x.replaces?.[0];
+    if (to) (st.reminders[date][to] ||= []).push(...rem);
+    if (!Object.keys(st.reminders[date]).length) delete st.reminders[date];
+  }
 }
 // The next school day after `date` that has a block for this class.
 export function nextClassDate(st, classId, date, limit = 90) {

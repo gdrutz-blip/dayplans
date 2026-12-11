@@ -11,7 +11,7 @@ const $ = sel => document.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let st = loadLocal();
-const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list' };
+const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null };
 let syncState = 'local';
 let pushTimer = null, shareTimer = null;
 
@@ -26,6 +26,7 @@ function migrate(s) {
   out.sheet = { ...d.sheet, ...(s.sheet || {}) };
   out.dayNotes = { ...(s.dayNotes || {}) };
   out.extraBlocks = { ...(s.extraBlocks || {}) };
+  out.reminders = { ...(s.reminders || {}) };
   return E.migrateKinds(out);
 }
 function loadLocal() {
@@ -182,6 +183,8 @@ function viewToday() {
 }
 
 // ---------------- Day sheet: one page for the day ----------------
+const dsRems = (d, blockId) => { const list = E.remindersFor(st, d, blockId);
+  return list.length ? `<ul class="ds-rems">${list.map(r => `<li class="${r.done ? 'done' : ''}">${r.done ? '☑' : '☐'} ${esc(r.text)}</li>`).join('')}</ul>` : ''; };
 function viewDaySheet(d) {
   const t = today(), pl = E.plan(st, t);
   const entries = D.dayEntries(st, d, pl);
@@ -200,6 +203,7 @@ function viewDaySheet(d) {
       <div><b>${esc(l ? l.title : e.empty)}</b></div>
       ${l?.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}
       ${l?.parts.exit ? `<div class="small"><b>Exit ticket:</b> ${esc(l.parts.exit)}</div>` : ''}
+      ${dsRems(d, e.blockId)}
       ${l ? linksHtml(l.links) : ''}</td></tr>`;
   }).join('')}</table>`;
   const next = E.nextSchoolDays(st, d, 1)[0];
@@ -207,7 +211,7 @@ function viewDaySheet(d) {
     const ne = D.dayEntries(st, next, pl).filter(e => e.kind === 'class');
     const np = D.prepFor(ne);
     html += `<div class="ds-title">Next: ${esc(E.fmtDate(next, true))}</div>
-      <ul class="ds-next">${ne.map(e => `<li><span class="time">${esc(e.time)}</span> <b>${esc(e.cls)}</b> · ${esc(e.lesson ? e.lesson.title : e.empty)}</li>`).join('')}</ul>
+      <ul class="ds-next">${ne.map(e => `<li><span class="time">${esc(e.time)}</span> <b>${esc(e.cls)}</b> · ${esc(e.lesson ? e.lesson.title : e.empty)}${dsRems(next, e.blockId)}</li>`).join('')}</ul>
       ${np.length ? `<div class="small"><b>To prepare:</b> ${np.map(p => `${esc(p.cls)}: ${esc(p.prep)}`).join(' · ')}</div>` : ''}`;
   }
   return html + `</div><p class="small muted noprint" style="text-align:center">This sheet follows your plan, so it changes when lessons move or you mark Done and Not done.</p>`;
@@ -230,6 +234,29 @@ function slotCard(e, date, past) {
   </div>`;
 }
 
+// Private reminders on a class for one day: tick them off, delete them, add more. Never in supply plans.
+// open: show the add box. edit: allow add and delete (not on past days).
+function remindersHtml(date, blockId, { edit = true, open = false } = {}) {
+  const list = E.remindersFor(st, date, blockId);
+  const k = `${date}|${blockId}`, where = `data-date="${date}" data-block="${blockId}"`;
+  if (!list.length && !edit) return '';
+  return `<div class="rems" data-rems="${k}">${list.map(r => `<div class="rem ${r.done ? 'done' : ''}">
+      <button class="rem-tick" data-act="remTick" ${where} data-id="${r.id}" aria-label="${r.done ? 'Mark not done' : 'Tick off'}">${r.done ? '☑' : '☐'}</button>
+      <span class="grow rem-text">${esc(r.text)}</span>
+      ${edit ? `<button class="btn ghost sm rem-x" data-act="remDel" ${where} data-id="${r.id}" aria-label="Delete reminder">✕</button>` : ''}</div>`).join('')}
+    ${!edit ? '' : open ? `<form class="rem-add" data-form="remAdd" ${where}><input class="input" name="t" maxlength="200" autocomplete="off" enterkeyhint="done" placeholder="Remember to…"><button class="btn sm primary">Add</button></form>`
+      : `<button class="btn ghost sm rem-open" data-act="remOpen" ${where}>📝 ${list.length ? 'Add another reminder' : 'Add a reminder'}</button>`}</div>`;
+}
+// Redraw a reminders box in the open sheet (the main view redraws itself on save).
+function refreshRems(date, blockId, focus) {
+  const k = `${date}|${blockId}`;
+  const box = $('#sheetBody')?.querySelector(`[data-rems="${k}"]`);
+  if (box && sheet().open) box.outerHTML = remindersHtml(date, blockId, { open: true });
+  if (!focus) return;
+  const scope = sheet().open && box ? $('#sheetBody') : $('#main');
+  scope.querySelector(`[data-rems="${k}"] input`)?.focus();
+}
+
 function blockCard(e, date, interactive, past) {
   const b = e.block;
   if (!e.classId) return slotCard(e, date, past);
@@ -241,6 +268,7 @@ function blockCard(e, date, interactive, past) {
       ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
     ${l ? lessonBody(l, key) : e.waitingFor ? `<div class="lesson-title muted">No lesson planned</div><div class="small muted">📅 ${esc(waitText(e.waitingFor))}.</div>` : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
       ${!past ? `<button class="btn sm" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? '↻ Check my Sheet' : 'Import a unit'}</button>` : ''}`}
+    ${remindersHtml(date, b.id, { edit: !past, open: ui.remOpen === `${date}|${b.id}` })}
     ${past && l ? `<div class="small" style="margin-top:6px">${e.result === 'done' ? '✅ Done' : e.result === 'notdone' ? '↻ Not done (repeated next class)' : ''}</div>` : ''}
     ${interactive && l ? `<div class="seg">
       <button class="btn done ${e.result === 'done' ? 'on' : ''}" data-act="mark" data-block="${b.id}" data-lesson="${l.id}" data-r="done">✓ Done</button>
@@ -306,9 +334,11 @@ function weekRow(e, d, t) {
   const w = !l && e.waitingFor && st.lessons[e.waitingFor];
   const title = l ? esc(l.title) : w ? `<span class="muted">Free. Next lesson starts ${esc(E.fmtDate(w.startOn))}: ${esc(w.title)}</span>` : '<span class="muted">No lesson planned</span>';
   const state = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
+  const rems = E.remindersFor(st, d, b.id);
+  const remLine = rems.length ? `<div class="wrem">${rems.map(r => `<span class="${r.done ? 'done' : ''}">📝 ${esc(r.text)}</span>`).join('')}</div>` : '';
   return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
     <span class="wtime">${time}</span>
-    <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div></div>
+    <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${remLine}</div>
     ${past ? '' : `<span class="grip" data-act="grip" ${where} data-lesson="${e.lessonId || ''}" aria-label="Drag to another day">⠿</span>`}</div>`;
 }
 
@@ -666,6 +696,7 @@ function blockMenu(blockId, date, lessonId) {
   const l = st.lessons[lessonId];
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(base.time)}</h2>
     ${l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
+    ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}` : ''}
     ${cur.classId && date >= today() ? moveBox(cur, date, lessonId) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
       <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
@@ -727,6 +758,7 @@ function oneOffSheet(cur, date, lessonId) {
   const what = cur.classId ? E.className(st, cur.classId) : E.blockName(cur);
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
     <p class="muted" style="margin-top:0">${esc(what)}, added for this day only.</p>
+    ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, cur.id, { edit: date >= today(), open: true })}` : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
     <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}</button>
       <button class="btn full" data-act="closeSheet">Close</button></div>`);
@@ -1102,6 +1134,9 @@ const A = {
   spShare: () => makeSupplyLink(D.supplySnapshot(st, supplyDates())).catch(e => toast('Could not make the link: ' + e.message)),
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
+  remOpen: d => { ui.remOpen = `${d.date}|${d.block}`; render(); refreshRems(d.date, d.block, true); },
+  remTick: d => { const r = E.toggleReminder(st, d.date, d.block, d.id); save(); refreshRems(d.date, d.block); if (r?.done) toast('Ticked off ✓'); },
+  remDel: d => { E.removeReminder(st, d.date, d.block, d.id); save('Reminder deleted'); refreshRems(d.date, d.block); },
   mark: d => { const r = E.mark(st, ui.date, d.block, d.lesson, d.r); save(r === 'done' ? 'Done ✓' : r === 'notdone' ? 'Will repeat next class' : 'Cleared'); },
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
   moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
@@ -1385,6 +1420,15 @@ document.addEventListener('click', e => {
   if (el.tagName === 'A') e.preventDefault();
   const fn = A[el.dataset.act];
   if (fn) fn({ ...el.dataset }, el, e);
+});
+// Add a reminder: Enter or the Add button. The box stays open for the next one.
+document.addEventListener('submit', e => {
+  const f = e.target.closest('form[data-form="remAdd"]'); if (!f) return;
+  e.preventDefault();
+  const d = f.dataset, inp = f.querySelector('input');
+  if (!E.addReminder(st, d.date, d.block, inp.value)) return inp.focus();
+  ui.remOpen = `${d.date}|${d.block}`;
+  save('Reminder added'); refreshRems(d.date, d.block, true);
 });
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-chg]'); if (!el) return;
