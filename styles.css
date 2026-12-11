@@ -105,3 +105,4 @@ table.mini td { padding: 4px 2px; vertical-align: top; }
 .supply main { max-width: 760px; }
 .supply .notes { white-space: pre-wrap; }
 @media print { nav#tabs, header#top button { display: none; } body { padding: 0; } .details { display: block !important; } }
+.start-tag { font-size: 11px; background: #e6f0fb; color: #163a5c; border-radius: 6px; padding: 1px 5px; margin-left: 4px; white-space: nowrap; }
