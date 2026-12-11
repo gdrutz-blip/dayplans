@@ -139,11 +139,40 @@ table.mini td { padding: 4px 2px; vertical-align: top; }
   color: #98a2b3; padding: 10px 10px; cursor: grab; border-radius: 8px; }
 .grip:active { background: #eef4fb; color: var(--brand); }
 .wrow.dragging { opacity: .35; }
-.ghost { position: fixed; z-index: 30; pointer-events: none; background: #fff; border-radius: 10px; border: 1px solid var(--line);
+.wrow.ghost { position: fixed; z-index: 30; pointer-events: none; background: #fff; border-radius: 10px; border: 1px solid var(--line);
   box-shadow: 0 10px 28px rgba(16,24,40,.28); opacity: .95; }
 body.dragging-on { user-select: none; -webkit-user-select: none; }
 .daypick { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (min-width: 900px) {
   body.wide main { max-width: 1280px; }
   .week { grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: start; }
+}
+/* Today tools: day sheet and supply plan */
+.today-tools { display: flex; gap: 8px; margin: 0 0 10px; }
+.today-tools .btn { flex: 1; }
+.daysheet h2 { font-size: 17px; }
+.ds-title { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; margin: 14px 0 6px; }
+.ds-soon { background: var(--warnbg); color: #7a2e0e; border-radius: 10px; padding: 8px 10px; font-size: 14px; margin-top: 6px; }
+.ds-prep, .ds-next { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.ds-prep li, .ds-next li { padding: 4px 0; border-top: 1px solid var(--line); }
+.ds-prep li:first-child, .ds-next li:first-child { border-top: 0; }
+table.ds-day { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.ds-day td { padding: 8px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+table.ds-day td.time { width: 52px; white-space: nowrap; }
+table.ds-day .links { margin-top: 4px; }
+table.ds-day .links a { padding: 3px 8px; font-size: 13px; }
+tr.ds-prep td { background: #eef4fb; }
+tr.ds-other td { background: var(--warnbg); }
+tr.ds-break td { color: var(--muted); }
+.sp-mat { margin-top: 6px; font-size: 14px; background: #eef4fb; border-radius: 8px; padding: 6px 8px; }
+.sp-more { margin-top: 6px; }
+.sp-row { margin-top: 6px; font-size: 14px; white-space: pre-wrap; }
+.sp-row .details { margin-top: 4px; }
+@media print {
+  .noprint, .today-tools, #toast { display: none !important; }
+  .sp-more { display: block !important; }
+  main { max-width: none; padding: 0; }
+  .card { box-shadow: none; break-inside: avoid; }
+  .daysheet { border: 0; }
+  .links a { background: none; padding: 0 6px 0 0; }
 }

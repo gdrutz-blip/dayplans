@@ -2,6 +2,8 @@ import * as E from './engine.js';
 import * as S from './sync.js';
 import { fetchSheet } from './sheets.js';
 import * as T from './timetable.js';
+import * as D from './daysheet.js';
+import * as G from './guides.js';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -9,7 +11,7 @@ const $ = sel => document.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let st = loadLocal();
-const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set() };
+const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list' };
 let syncState = 'local';
 let pushTimer = null, shareTimer = null;
 
@@ -18,6 +20,7 @@ function migrate(s) {
   const d = E.defaultState();
   const out = { ...d, ...s };
   out.supply = { ...d.supply, ...(s.supply || {}) };
+  out.supply.dayNotes = { ...(out.supply.dayNotes || {}) };
   out.timetable = { ...d.timetable, ...(s.timetable || {}) };
   out.cycle = { ...d.cycle, ...(s.cycle || {}) };
   out.sheet = { ...d.sheet, ...(s.sheet || {}) };
@@ -27,7 +30,7 @@ function migrate(s) {
 }
 function loadLocal() {
   try { const raw = localStorage.getItem(LS_KEY); if (raw) return migrate(JSON.parse(raw)); } catch (e) { console.warn(e); }
-  return E.defaultState();
+  return migrate(E.defaultState());
 }
 function saveLocal() { localStorage.setItem(LS_KEY, JSON.stringify(st)); }
 function save(msg) {
@@ -76,6 +79,19 @@ function startDateBox(firstId, act, extra = '') {
     ${l.startOn ? `<button class="btn ghost sm" data-act="startClear" data-id="${firstId}" data-unit="${act === 'uStartOn' ? 1 : 0}">Remove the date (start as soon as it's next)</button>` : ''}`;
 }
 
+// Lesson details with their labels ("Prep:", "Steps:") in bold and the steps' part headings in bold.
+function detailsHtml(text) {
+  return String(text || '').split('\n').map(line => {
+    const m = /^([A-Za-z][A-Za-z &-]{1,28}):(?:\s(.*))?$/.exec(line);
+    if (m && !/^\s/.test(line)) return `<b>${esc(m[1])}:</b> ${esc(m[2] || '')}`;
+    const t = line.trim();
+    if (/^\d+\.\s.+\(\d+ min\)$/.test(t)) return `<b>${esc(line)}</b>`;
+    const r = /^(\s*)((?:\d+\s*[–-]\s*\d+ min|all)):(.*)$/.exec(line);
+    if (r) return `${esc(r[1])}<b>${esc(r[2])}:</b>${esc(r[3])}`;
+    return esc(line);
+  }).join('\n');
+}
+
 function lessonBody(l, key, { showLinks = true } = {}) {
   if (!l) return '';
   const open = ui.open.has(key);
@@ -85,7 +101,7 @@ function lessonBody(l, key, { showLinks = true } = {}) {
     ${l.note ? `<div class="note">${esc(l.note)}</div>` : ''}
     ${showLinks ? linksHtml(l.links) : ''}
     ${l.details ? `<button class="btn ghost sm" data-act="toggle" data-key="${esc(key)}">${open ? 'Hide' : 'Show'} full instructions ${open ? '▴' : '▾'}</button>
-      ${open ? `<div class="details">${esc(l.details)}</div>` : ''}` : ''}`;
+      ${open ? `<div class="details">${detailsHtml(l.details)}</div>` : ''}` : ''}`;
 }
 
 // ---------------- render ----------------
@@ -137,6 +153,10 @@ function viewToday() {
   }
   const closed = E.noSchoolLabel(st, d);
   if (closed) return html + `<div class="empty">🌤️ ${esc(closed)}. No lessons.</div>`;
+  html += `<div class="today-tools">
+    <button class="btn sm ${ui.daySheet ? 'on' : ''}" data-act="daySheet">${ui.daySheet ? '‹ Back to cards' : '📄 Day sheet'}</button>
+    <button class="btn sm" data-act="supplySheet" data-date="${d}">🧑‍🏫 Supply plan</button></div>`;
+  if (ui.daySheet) return html + viewDaySheet(d);
   const pl = E.plan(st, t);
   if (d === t) {
     for (const a of st.anchors.filter(a => a.date >= t).sort((x, y) => x.date.localeCompare(y.date))) {
@@ -157,6 +177,38 @@ function viewToday() {
       Not done lessons simply come back next class.</p>`;
   }
   return html;
+}
+
+// ---------------- Day sheet: one page for the day ----------------
+function viewDaySheet(d) {
+  const t = today(), pl = E.plan(st, t);
+  const entries = D.dayEntries(st, d, pl);
+  if (!entries.length) return `<div class="empty">No blocks on this day's timetable.</div>`;
+  const key = E.dayKey(st, d);
+  let html = `<div class="card daysheet"><div class="row"><h2 class="grow">${esc(E.fmtDate(d, true))}${st.cycle.on && key ? ` · Day ${key}` : ''}</h2>
+    <button class="btn ghost sm noprint" onclick="print()">🖨 Print</button></div>`;
+  const soon = st.anchors.filter(a => a.date >= d && a.date <= E.addDays(d, 7)).sort((x, y) => x.date.localeCompare(y.date));
+  if (soon.length) html += `<div class="ds-soon">${soon.map(a => `📍 <b>${esc(E.fmtDate(a.date))}</b> ${esc(a.label)} (${esc(E.className(st, a.classId))})`).join('<br>')}</div>`;
+  const prep = D.prepFor(entries);
+  if (prep.length) html += `<div class="ds-title">Get ready</div><ul class="ds-prep">${prep.map(p => `<li>☐ <b>${esc(p.cls)}</b> · ${esc(p.prep)}</li>`).join('')}</ul>`;
+  html += `<div class="ds-title">The day</div><table class="ds-day">${entries.map(e => {
+    if (e.kind !== 'class') return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td><b>${esc(e.name)}</b>${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
+    const l = e.lesson;
+    return `<tr><td class="time">${esc(e.time)}</td><td>${chip(e.classId)}${e.changed ? ' <span class="small muted">changed</span>' : ''}${e.result === 'done' ? ' ✅' : e.result === 'notdone' ? ' ↻' : ''}
+      <div><b>${esc(l ? l.title : e.empty)}</b></div>
+      ${l?.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}
+      ${l?.parts.exit ? `<div class="small"><b>Exit ticket:</b> ${esc(l.parts.exit)}</div>` : ''}
+      ${l ? linksHtml(l.links) : ''}</td></tr>`;
+  }).join('')}</table>`;
+  const next = E.nextSchoolDays(st, d, 1)[0];
+  if (next && d >= t) {
+    const ne = D.dayEntries(st, next, pl).filter(e => e.kind === 'class');
+    const np = D.prepFor(ne);
+    html += `<div class="ds-title">Next: ${esc(E.fmtDate(next, true))}</div>
+      <ul class="ds-next">${ne.map(e => `<li><span class="time">${esc(e.time)}</span> <b>${esc(e.cls)}</b> · ${esc(e.lesson ? e.lesson.title : e.empty)}</li>`).join('')}</ul>
+      ${np.length ? `<div class="small"><b>To prepare:</b> ${np.map(p => `${esc(p.cls)}: ${esc(p.prep)}`).join(' · ')}</div>` : ''}`;
+  }
+  return html + `</div><p class="small muted noprint" style="text-align:center">This sheet follows your plan, so it changes when lessons move or you mark Done and Not done.</p>`;
 }
 
 // Prep, Other and Break blocks: the name, a "changed" tag, every-week notes, then notes for this day only.
@@ -337,8 +389,10 @@ function viewSetup() {
       <div class="row wrap" style="margin-top:8px"><input type="date" class="input" style="width:auto" id="nsFrom"><span class="small muted">to</span><input type="date" class="input" style="width:auto" id="nsTo">
       <input class="input grow" id="nsLabel" placeholder="PA Day, Winter Break…"><button class="btn" data-act="addNoSchool">Add</button></div></div>
 
-    <div class="section-title">Supply teacher link</div>
-    <div class="card"><p class="small muted">Read-only. Shows the short plan with an expand button for full instructions and file links. Never put student names or personal info here.</p>
+    <div class="section-title">Supply teacher plans</div>
+    <div class="card"><p class="small muted">Read-only. Shows each block with times, steps, materials, files and your notes. Never put student names or personal info here.</p>
+      <button class="btn primary" data-act="supplySheet" data-date="${today()}">🧑‍🏫 Make a supply plan for a day</button>
+      <p class="small muted">Or tap 🧑‍🏫 Supply plan on any day in Today. Below: a rolling link from today on.</p>
       <label class="field">General notes for a supply teacher (routines, duties, where things are)
         <textarea data-chg="supplyNotes" placeholder="Attendance on the board account. Science bins are in the back cupboard…">${esc(st.supply.notes)}</textarea></label>
       <label class="field">School days to include<select data-chg="supplyDays">${[1, 2, 3, 5].map(n => `<option ${n == st.supply.days ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -477,25 +531,44 @@ function readDraftFields() {
 }
 
 function importSheet(classId) {
-  const c = E.getClass(st, classId);
+  const c = E.getClass(st, classId || ui.importCls);
+  ui.importCls = c.id;
   const partner = st.classes.find(x => x.id !== c.id && x.subject === c.subject);
+  const guide = ui.importMode === 'guide';
+  const units = [...new Set(Object.values(st.units).map(u => u.title))].sort();
   openSheet(`<h2>Import a unit</h2>
-    <p class="small muted">Paste lessons, one per line, in order: <code>Title | short note | links</code>.
+    <div class="chips"><button class="${guide ? '' : 'on'}" data-act="importMode" data-m="list">Lesson list</button><button class="${guide ? 'on' : ''}" data-act="importMode" data-m="guide">Teacher guides</button></div>
+    ${guide ? `<p class="small muted">Use your teacher guides as they are. Choose the Word files (one per lesson, or one unit guide with a lesson table), or copy a guide out of Google Docs and paste it below. Each lesson gets its goal, timed flow, steps, materials, exit ticket and links.</p>
+      <label class="btn">📄 Choose Word files (.docx)<input type="file" accept=".docx,.txt,.md" multiple hidden id="iFile"></label>
+      <label class="field">Or paste a guide<textarea id="iText" rows="6" placeholder="Lesson 1 - A Rock Is More Than a Rock&#10;Time: 40 minutes&#10;Learning Goal: …"></textarea></label>`
+    : `<p class="small muted">Paste lessons, one per line, in order: <code>Title | short note | links</code>.
     You can also copy the lesson table straight out of a Google Doc or Sheet: hyperlinks come along.</p>
-    <label class="field">Unit name<input id="iUnit" placeholder="Unit 3: Cells and Systems"></label>
-    <p class="small muted">Changed a unit? Paste it again with the <b>same unit name</b>. New lessons slot in, and lessons you already ticked stay ticked.</p>
     <label class="field">Lessons<textarea id="iText" rows="8" placeholder="Intro to cells | KWL chart + video | https://docs.google.com/...&#10;Plant vs animal cells | Venn diagram | https://docs.google.com/..."></textarea></label>
-    <label class="btn sm">Or choose a CSV file<input type="file" accept=".csv,.tsv,.txt" hidden id="iFile"></label>
+    <label class="btn sm">Or choose a CSV file<input type="file" accept=".csv,.tsv,.txt" hidden id="iFile"></label>`}
     <div id="iPreview" class="small muted" style="margin:8px 0"></div>
+    <label class="field">Unit name<input id="iUnit" list="iUnits" placeholder="Unit 3: Cells and Systems"></label>
+    <datalist id="iUnits">${units.map(u => `<option value="${esc(u)}">`).join('')}</datalist>
+    <p class="small muted">Changed a unit, or adding full steps to one you imported before? Use the <b>same unit name</b>. Lessons with the same title get updated, new ones slot in, and lessons you already ticked stay ticked.</p>
     <div class="field">Add to
       ${st.classes.map(x => `<label class="check"><input type="checkbox" class="iCls" value="${x.id}" ${x.id === c.id ? 'checked' : ''}> ${esc(x.subject)} ${esc(x.section)}${partner && x.id === partner.id ? ' <span class="small muted">(same subject)</span>' : ''}</label>`).join('')}</div>
     <label class="field">Where<select id="iWhere"><option value="end">After everything already planned</option><option value="next">Next, before the remaining lessons</option></select></label>
     <div class="actions"><button class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="doImport">Import</button></div>`);
   const ta = $('#iText');
-  ta.addEventListener('paste', onRichPaste);
+  ta.addEventListener('paste', guide ? onGuidePaste : onRichPaste);
   ta.addEventListener('input', previewImport);
   $('#iFile').addEventListener('change', async ev => {
-    const f = ev.target.files[0]; if (!f) return;
+    const files = [...ev.target.files]; if (!files.length) return;
+    if (guide) {
+      const parts = [];
+      for (const f of files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
+        try { parts.push(/\.docx$/i.test(f.name) ? await G.docxToText(f) : await f.text()); }
+        catch (e) { toast(`Could not read ${f.name}. Is it a Word file?`); }
+      }
+      ta.value = parts.join('\n\n');
+      previewImport();
+      return;
+    }
+    const f = files[0];
     const text = await f.text();
     const rows = f.name.endsWith('.csv') ? E.parseCSV(text) : text.split(/\r?\n/).map(E.splitRow);
     ta.value = rows.map(r => r.map(c => c.replace(/[\t\n|]+/g, ' ').trim()).join(' | ')).join('\n');
@@ -503,9 +576,41 @@ function importSheet(classId) {
     previewImport();
   });
 }
+function readImport() {
+  const text = $('#iText').value;
+  if (ui.importMode !== 'guide') return { lessons: E.parseLessonText(text), unit: '' };
+  return G.parseGuides(text);
+}
+// The unit these lessons already belong to (same lesson titles), so a guide import adds steps in place.
+function matchUnit(ls) {
+  const titles = new Set(ls.map(l => l.title.toLowerCase()));
+  let best = null, n = 0;
+  for (const u of Object.values(st.units)) {
+    const hits = Object.values(st.lessons).filter(l => l.unitId === u.id && titles.has((l.title || '').toLowerCase())).length;
+    if (hits > n) { best = u.title; n = hits; }
+  }
+  return best;
+}
+function onGuidePaste(ev) {
+  const html = ev.clipboardData?.getData('text/html');
+  if (!html) return;
+  ev.preventDefault();
+  const text = G.htmlToText(html, new DOMParser().parseFromString(html, 'text/html'));
+  const ta = ev.target;
+  ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+  previewImport();
+}
 function previewImport() {
-  const ls = E.parseLessonText($('#iText').value);
+  const r = readImport(); const ls = r.lessons;
   const nLinks = ls.reduce((n, l) => n + l.links.length, 0);
+  if (ui.importMode === 'guide') {
+    const unit = $('#iUnit');
+    if (ls.length && (!unit.value || unit.dataset.auto)) { const u = matchUnit(ls) || r.unit || ''; if (u) { unit.value = u; unit.dataset.auto = '1'; } }
+    $('#iPreview').innerHTML = ls.length
+      ? `<b>${ls.length} lesson${ls.length === 1 ? '' : 's'} found, ${nLinks} links.</b><br>` + ls.slice(0, 8).map(l => `${esc(l.title)}${l.minutes ? ` · ${l.minutes} min` : ''}${l.parts ? ` · ${l.parts} parts` : ''}${/^Exit ticket:/m.test(l.details) ? ' · exit ticket' : ''}${l.links.length ? ' 📎' + l.links.length : ''}`).join('<br>') + (ls.length > 8 ? '<br>…' : '')
+      : ($('#iText').value.trim() ? 'No lessons found yet. Each lesson should start with a heading like “Lesson 3 - Title”, or the guide should have a table with a Lesson column.' : '');
+    return;
+  }
   $('#iPreview').innerHTML = ls.length ? `<b>${ls.length} lessons, ${nLinks} links found.</b><br>` + ls.slice(0, 6).map((l, i) => `${i + 1}. ${esc(l.title)}${l.links.length ? ' 📎' + l.links.length : ''}`).join('<br>') + (ls.length > 6 ? '<br>…' : '') : '';
 }
 // Turn copied HTML (Google Docs/Sheets tables or lists) into "cell | cell" lines, keeping hyperlinks.
@@ -857,18 +962,40 @@ function onTimetablePaste(ev) {
 }
 
 // ---------------- supply ----------------
+// The rolling link (Setup, live link): today and the next school days.
 function supplySnapshot() {
-  const t = today(); const pl = E.plan(st, t);
-  const days = E.nextSchoolDays(st, t, Number(st.supply.days) || 3, true);
-  return {
-    made: Date.now(), notes: st.supply.notes,
-    days: days.map(d => ({ date: d, blocks: (pl.days[d] || []).map(e => {
-      const l = st.lessons[e.lessonId]; const c = E.getClass(st, e.classId);
-      return { time: e.block.time, label: e.classId ? '' : E.blockName(e.block, st.dayNotes[d]?.[e.block.id]), cls: c ? `${c.subject} ${c.section}` : '', color: c?.color,
-        title: l?.title || (e.classId ? 'No lesson planned' : ''), unit: unitTitle(l), note: l?.note || '', details: l?.details || '', links: l?.links || [] };
-    }) })),
-  };
+  return D.supplySnapshot(st, E.nextSchoolDays(st, today(), Number(st.supply.days) || 3, true));
 }
+function supplyDates() {
+  return E.nextSchoolDays(st, ui.supplyDate || ui.date, Number(ui.supplyDays) || 1, true);
+}
+// One tap from Today: the supply plan for the day you're looking at, with notes for that day.
+function supplySheet(date) {
+  if (date) ui.supplyDate = date < today() ? today() : date;
+  const dates = supplyDates();
+  const pl = E.plan(st, today());
+  const days = dates.map(d => ({ d, e: D.dayEntries(st, d, pl) }));
+  const classes = days.flatMap(x => x.e.filter(e => e.kind === 'class'));
+  const missing = classes.filter(e => !e.lesson || !(e.lesson.parts.steps || e.lesson.parts.flow || e.lesson.parts.other));
+  openSheet(`<h2>Supply plan</h2>
+    <div class="row wrap"><label class="field grow" style="margin:0">Starting
+      <input type="date" id="spDate" value="${esc(ui.supplyDate)}" min="${today()}" data-chg="spDate"></label>
+      <label class="field" style="margin:0;width:110px">School days<select data-chg="spDays">${[1, 2, 3, 5].map(n => `<option ${n == ui.supplyDays ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+    ${dates.length ? `<p class="small muted">${dates.map(d => esc(E.fmtDate(d))).join(', ')}: ${classes.length} class${classes.length === 1 ? '' : 'es'}, with times, steps, materials, files and your notes for Prep, Other and Break blocks.</p>` : '<div class="banner warn">No school days from that date.</div>'}
+    ${missing.length ? `<div class="banner warn">No steps yet for ${missing.map(e => `${esc(e.cls)} (${esc(e.lesson ? e.lesson.title : e.empty)})`).join(', ')}. Add full instructions to the lesson, or a note below.</div>` : ''}
+    ${dates.map(d => `<label class="field">Notes for ${esc(E.fmtDate(d))} (duties, where to be, who to ask)
+      <textarea rows="2" data-chg="spDayNote" data-date="${d}" placeholder="Yard duty at lunch, east doors. Ask Mrs. Kirkby next door if you need anything.">${esc(st.supply.dayNotes[d] || '')}</textarea></label>`).join('')}
+    <label class="field">General notes for every supply day (routines, where things are)
+      <textarea rows="3" data-chg="supplyNotes" placeholder="Attendance on the board account. Science bins are in the back cupboard…">${esc(st.supply.notes)}</textarea></label>
+    <p class="small muted">Weekly duties can live in a Break block's notes (tap + Note on it in Today), so they show up every time. No student names here.</p>
+    <div class="actions">
+      <button class="btn primary full" data-act="spShare" ${dates.length ? '' : 'disabled'}>Share supply plan link</button>
+      <button class="btn" data-act="spCopy" ${dates.length ? '' : 'disabled'}>Copy as text</button>
+      <button class="btn" data-act="spOpen" ${dates.length ? '' : 'disabled'}>Open or print</button>
+      <button class="btn ghost full" data-act="closeSheet">Done</button>
+    </div>`);
+}
+async function supplyUrl(snap) { return `${location.origin}${location.pathname}#supply=${await encodeSnap(snap)}`; }
 function liveUrl() { return `${location.origin}${location.pathname}?s=${st.supply.shareId}`; }
 function b64url(buf) { let s = ''; new Uint8Array(buf).forEach(b => { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function unb64url(s) { const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(bin, c => c.charCodeAt(0)); }
@@ -883,16 +1010,17 @@ async function decodeSnap(s) {
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
-async function makeSupplyLink() {
+async function makeSupplyLink(snap) {
   let url;
-  if (st.supply.live && st.supply.shareId && S.currentUser()) {
+  if (snap) url = await supplyUrl(snap);
+  else if (st.supply.live && st.supply.shareId && S.currentUser()) {
     await S.publishShare(st.supply.shareId, supplySnapshot());
     url = liveUrl();
   } else {
-    url = `${location.origin}${location.pathname}#supply=${await encodeSnap(supplySnapshot())}`;
+    url = await supplyUrl(supplySnapshot());
   }
-  if (navigator.share && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
-    try { await navigator.share({ title: 'Supply plan', url }); return; } catch { /* fall through */ }
+  if (navigator.share && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({ title: 'Supply plan', url }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   if (await copyText(url)) toast('Supply link copied. Paste it into an email or the supply request.');
   else openSheet(`<h2>Supply link</h2><textarea class="input" rows="5" readonly>${esc(url)}</textarea><div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
@@ -901,26 +1029,47 @@ async function makeSupplyLink() {
 function renderSupply(snap) {
   document.body.classList.add('supply');
   $('#tabs').hidden = true;
-  $('#top').innerHTML = `<h1>Supply plan · Grade 8</h1><button data-act="expandAll">Expand all</button><button onclick="print()">Print</button>`;
+  const allOpen = !ui.open.has('closed');
+  $('#top').innerHTML = `<h1>Supply plan · Grade 8</h1><button data-act="expandAll">${allOpen ? 'Collapse' : 'Expand'}</button><button data-act="supplyCopyText">Copy</button><button onclick="print()">Print</button>`;
   if (!snap) { $('#main').innerHTML = '<div class="empty">This supply plan link is not available. Please ask the teacher for a new one.</div>'; return; }
-  let html = `<p class="small muted">Read-only. Prepared ${esc(new Date(snap.made).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' }))}. Tap a lesson for full instructions and files (board sign-in may be needed).</p>`;
+  let html = `<p class="small muted">Read-only · prepared ${esc(new Date(snap.made).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' }))} · file links may need a board sign-in</p>`;
   if (snap.notes) html += `<div class="card"><h3>Notes</h3><div class="notes">${esc(snap.notes)}</div></div>`;
   snap.days.forEach((d, di) => {
-    html += `<div class="day-head"><b>${esc(E.fmtDate(d.date, true))}</b></div>`;
+    html += `<div class="day-head"><b>${esc(E.fmtDate(d.date, true))}${d.cycle && d.dayKey ? ` · Day ${esc(d.dayKey)}` : ''}</b></div>`;
+    if (d.note) html += `<div class="banner info"><b>Today:</b> ${esc(d.note)}</div>`;
     d.blocks.forEach((b, bi) => {
-      if (b.label) { html += `<div class="break"><span class="time">${esc(b.time)}</span><span>${esc(b.label)}</span></div>`; return; }
-      const key = `s${di}-${bi}`; const open = ui.open.has(key) || ui.open.has('all');
-      const more = b.details || b.links.length;
+      if (!b.cls && (b.label || b.kind)) { // Prep, Other or Break
+        const kind = b.kind || 'break';
+        html += b.notes || kind === 'other'
+          ? `<div class="slot kind-${esc(kind)}"><div class="row"><span class="time">${esc(b.time)}</span><span class="slot-name">${esc(b.label)}</span></div>${b.notes ? `<div class="note">${esc(b.notes)}</div>` : ''}</div>`
+          : `<div class="break"><span class="time">${esc(b.time)}</span><span>${esc(b.label)}</span></div>`;
+        return;
+      }
+      const key = `s${di}-${bi}`; const open = allOpen ? !ui.open.has(key) : ui.open.has(key);
+      const p = D.lessonParts(b.details);
+      const links = (b.links || []).filter(k => E.safeUrl(k.url));
+      const more = p.steps || p.flow || p.goal || p.exit || p.note || p.other || p.key || links.length;
       html += `<div class="card"><div class="row"><span class="time">${esc(b.time)}</span><span class="chip" style="background:${esc(b.color || '#475467')}">${esc(b.cls)}</span></div>
         <div class="lesson-title">${esc(b.title)}</div>${b.unit ? `<div class="unit-name">${esc(b.unit)}</div>` : ''}
         ${b.note ? `<div class="note">${esc(b.note)}</div>` : ''}
-        ${more ? `<button class="btn ghost sm" data-act="toggle" data-key="${key}">${open ? 'Hide' : 'Full instructions and files'} ${open ? '▴' : '▾'}</button>` : ''}
-        ${more && open ? `${b.details ? `<div class="details">${esc(b.details)}</div>` : ''}${linksHtml(b.links.filter(k => E.safeUrl(k.url)))}` : ''}</div>`;
+        ${p.prep ? `<div class="sp-mat"><b>Materials:</b> ${esc(p.prep)}</div>` : ''}
+        ${more ? `<button class="btn ghost sm noprint" data-act="toggle" data-key="${key}">${open ? 'Hide steps' : 'Steps and files'} ${open ? '▴' : '▾'}</button>` : ''}
+        <div class="sp-more" ${open ? '' : 'hidden'}>
+          ${p.goal ? `<div class="sp-row"><b>Goal:</b> ${esc(p.goal)}</div>` : ''}
+          ${p.steps ? `<div class="sp-row"><b>Steps</b><div class="details">${detailsHtml(p.steps)}</div></div>` : p.flow ? `<div class="sp-row"><b>Flow:</b> ${esc(p.flow)}</div>` : ''}
+          ${p.exit ? `<div class="sp-row"><b>Exit ticket:</b> ${esc(p.exit)}</div>` : ''}
+          ${p.key ? `<div class="sp-row"><b>Key ideas:</b> ${esc(p.key)}</div>` : ''}
+          ${p.note ? `<div class="sp-row"><b>Note:</b> ${esc(p.note)}</div>` : ''}
+          ${p.files ? `<div class="sp-row"><b>Files:</b> ${esc(p.files)}</div>` : ''}
+          ${p.other ? `<div class="details">${detailsHtml(p.other)}</div>` : ''}
+          ${linksHtml(links)}</div></div>`;
     });
   });
   $('#main').innerHTML = html;
   renderSupply.snap = snap;
 }
+window.addEventListener('beforeprint', () => { if (renderSupply.snap && ui.open.size) { ui.printWas = new Set(ui.open); ui.open.clear(); renderSupply(renderSupply.snap); } });
+window.addEventListener('afterprint', () => { if (renderSupply.snap && ui.printWas) { ui.open = ui.printWas; ui.printWas = null; renderSupply(renderSupply.snap); } });
 
 // ---------------- start dates ----------------
 function startedMsg(ids, lead) {
@@ -943,7 +1092,13 @@ const A = {
   day: d => { ui.date = E.addDays(ui.date, Number(d.n)); render(); },
   goToday: () => { ui.date = today(); render(); },
   toggle: d => { ui.open.has(d.key) ? ui.open.delete(d.key) : ui.open.add(d.key); renderSupply.snap ? renderSupply(renderSupply.snap) : render(); },
-  expandAll: () => { ui.open.has('all') ? ui.open.delete('all') : ui.open.add('all'); renderSupply(renderSupply.snap); },
+  expandAll: () => { const closed = ui.open.has('closed'); ui.open.clear(); if (!closed) ui.open.add('closed'); renderSupply(renderSupply.snap); },
+  supplyCopyText: async () => { if (await copyText(D.supplyText(renderSupply.snap))) toast('Copied. Paste it anywhere.'); else toast('Could not copy on this device. Use Print instead.'); },
+  daySheet: () => { ui.daySheet = !ui.daySheet; render(); window.scrollTo(0, 0); },
+  supplySheet: d => supplySheet(d.date || ui.date),
+  spShare: () => makeSupplyLink(D.supplySnapshot(st, supplyDates())).catch(e => toast('Could not make the link: ' + e.message)),
+  spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
+  spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
   mark: d => { const r = E.mark(st, ui.date, d.block, d.lesson, d.r); save(r === 'done' ? 'Done ✓' : r === 'notdone' ? 'Will repeat next class' : 'Cleared'); },
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
   moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
@@ -1008,8 +1163,9 @@ const A = {
   ttImport: () => timetableSheet(),
   ttMine: () => { $('#ttText').value = T.MY_TIMETABLE_2026_27; ttPreview(); },
   ttApply: () => applyImportedTimetable(),
+  importMode: d => { ui.importMode = d.m; importSheet(); },
   doImport: () => {
-    const ls = E.parseLessonText($('#iText').value);
+    const ls = readImport().lessons.map(l => ({ title: l.title, note: l.note || '', details: l.details || '', links: l.links || [] }));
     const targets = [...document.querySelectorAll('.iCls:checked')].map(x => x.value);
     if (!ls.length) return toast('Paste at least one lesson first.');
     if (!targets.length) return toast('Choose at least one class.');
@@ -1132,7 +1288,7 @@ const A = {
   },
   reset: (d, el) => {
     if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Tap again: erase everything'; return; }
-    const keep = st.updatedAt; st = E.defaultState(); st.updatedAt = keep; ui.cls = st.classes[0].id; save('Started over');
+    const keep = st.updatedAt; st = migrate(E.defaultState()); st.updatedAt = keep; ui.cls = st.classes[0].id; save('Started over');
   },
   sheetSync: () => syncSheet(),
   signIn: () => authDo(S.signIn), signUp: () => authDo(S.signUp),
@@ -1181,6 +1337,9 @@ const CHG = {
   blockNotes: (d, el) => { const b = st.timetable[ui.setupDay][d.i]; const v = el.value.trim(); if (v) b.notes = v; else delete b.notes; save('Saved'); },
   blockLabel: (d, el) => { st.timetable[ui.setupDay][d.i].label = el.value.trim(); save(); },
   supplyNotes: (d, el) => { st.supply.notes = el.value; save('Saved'); },
+  spDayNote: (d, el) => { const v = el.value.trim(); if (v) st.supply.dayNotes[d.date] = v; else delete st.supply.dayNotes[d.date]; save('Saved'); },
+  spDate: (d, el) => { if (el.value) { ui.supplyDate = el.value; supplySheet(); } },
+  spDays: (d, el) => { ui.supplyDays = Number(el.value); supplySheet(); },
   supplyDays: (d, el) => { st.supply.days = Number(el.value); save(); },
   supplyLive: (d, el) => {
     st.supply.live = el.checked;
