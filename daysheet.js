@@ -34,7 +34,7 @@ export function dayEntries(st, date, pl) {
     const dn = st.dayNotes?.[date]?.[b.id];
     if (!e.classId) {
       const kind = E.kindOf(b);
-      return { time: b.time, kind, name: E.blockName(b, dn), notes: [b.notes, dn?.notes].filter(Boolean), changed: !!(b.changed || b.oneOff) };
+      return { time: b.time, kind, name: E.blockName(b, dn), notes: [b.notes, dn?.notes].filter(Boolean), changed: !!(b.changed || b.oneOff), ...(b.duty ? { duty: b.duty } : {}) };
     }
     const c = E.getClass(st, e.classId);
     const l = st.lessons[e.lessonId];
@@ -66,7 +66,7 @@ export function supplySnapshot(st, dates, pl) {
         ? { time: e.time, kind: 'class', cls: e.cls, color: e.color, title: e.lesson?.title || e.empty, unit: e.lesson?.unit || '',
           note: e.lesson?.note || '', details: e.lesson?.details || '', links: e.lesson?.links || [], ...(e.more ? { more: e.more } : {}) }
         // label: what supply links made before this version showed for a block that isn't a class.
-        : { time: e.time, kind: e.kind, label: e.name, notes: e.notes.join('\n') }),
+        : { time: e.time, kind: e.kind, label: e.name, notes: e.notes.join('\n'), ...(e.duty ? { duty: e.duty } : {}) }),
     })),
   };
 }
@@ -81,6 +81,7 @@ export function supplyText(snap) {
     out.push('', '='.repeat(40), E.fmtDate(d.date, true).toUpperCase() + (d.cycle && d.dayKey ? ` (Day ${d.dayKey})` : ''), '='.repeat(40));
     if (d.note) out.push('Today: ' + d.note.trim());
     for (const b of d.blocks) {
+      if (b.duty) { out.push('', `${b.time}  Duty: ${b.duty} (${b.label})${b.notes ? ` ${b.notes.replace(/\n/g, ' ')}` : ''}`); continue; }
       if (b.kind === 'other' || b.kind === 'prep') { const K = b.kind === 'prep' ? 'Prep' : 'Other'; out.push('', `${b.time}  ${K}${b.label && b.label !== K ? `: ${b.label}` : ''}${b.notes ? ` (${b.notes.replace(/\n/g, ' ')})` : ''}`); continue; }
       if (b.kind !== 'class') { out.push('', `${b.time}  ${b.label}${b.notes ? `: ${b.notes.replace(/\n/g, ' ')}` : ''}`); continue; }
       out.push('', `${b.time}  ${b.cls}: ${b.title}`);
