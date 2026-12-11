@@ -27,6 +27,7 @@ function migrate(s) {
   out.dayNotes = { ...(s.dayNotes || {}) };
   out.extraBlocks = { ...(s.extraBlocks || {}) };
   out.reminders = { ...(s.reminders || {}) };
+  out.dayPlans = { ...(s.dayPlans || {}) };
   return E.migrateKinds(out);
 }
 function loadLocal() {
@@ -200,7 +201,7 @@ function viewDaySheet(d) {
     if (e.kind !== 'class') return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td><b>${esc(e.name)}</b>${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
     const l = e.lesson;
     return `<tr><td class="time">${esc(e.time)}</td><td>${chip(e.classId)}${e.changed ? ' <span class="small muted">changed</span>' : ''}${e.result === 'done' ? ' ✅' : e.result === 'notdone' ? ' ↻' : ''}
-      <div><b>${esc(l ? l.title : e.empty)}</b></div>
+      <div><b>${esc(l ? l.title : e.empty)}</b>${e.typed ? ' <span class="small muted">(typed for this day)</span>' : ''}</div>
       ${l?.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}
       ${l?.parts.exit ? `<div class="small"><b>Exit ticket:</b> ${esc(l.parts.exit)}</div>` : ''}
       ${dsRems(d, e.blockId)}
@@ -266,7 +267,9 @@ function blockCard(e, date, interactive, past) {
   return `<div class="card block ${stateCls}">
     <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>
       ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
-    ${l ? lessonBody(l, key) : e.waitingFor ? `<div class="lesson-title muted">No lesson planned</div><div class="small muted">📅 ${esc(waitText(e.waitingFor))}.</div>` : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
+    ${e.typed ? `<div class="lesson-title" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">${esc(e.typed)}</div><div class="small muted">Typed for this day${!past ? ' · tap to change' : ''}</div>`
+      : l ? lessonBody(l, key) : !past && date >= today() ? `<button class="btn plan-type w100" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">✎ ${e.waitingFor ? 'Free period. Type a plan for it' : 'Type a plan for this period'}</button>${e.waitingFor ? `<div class="small muted" style="margin-top:4px">📅 ${esc(waitText(e.waitingFor))}.</div>`
+        : `<div class="small muted" style="margin-top:4px">${E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'} <a href="#" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? 'Check my Sheet' : 'Import a unit'}</a></div>`}` : e.waitingFor ? `<div class="lesson-title muted">No lesson planned</div><div class="small muted">📅 ${esc(waitText(e.waitingFor))}.</div>` : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
       ${!past ? `<button class="btn sm" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? '↻ Check my Sheet' : 'Import a unit'}</button>` : ''}`}
     ${remindersHtml(date, b.id, { edit: !past, open: ui.remOpen === `${date}|${b.id}` })}
     ${past && l ? `<div class="small" style="margin-top:6px">${e.result === 'done' ? '✅ Done' : e.result === 'notdone' ? '↻ Not done (repeated next class)' : ''}</div>` : ''}
@@ -332,14 +335,14 @@ function weekRow(e, d, t) {
   }
   const c = E.getClass(st, e.classId); const l = st.lessons[e.lessonId];
   const w = !l && e.waitingFor && st.lessons[e.waitingFor];
-  const title = l ? esc(l.title) : w ? `<span class="muted">Free. Next lesson starts ${esc(E.fmtDate(w.startOn))}: ${esc(w.title)}</span>` : '<span class="muted">No lesson planned</span>';
+  const title = e.typed ? `<b>${esc(e.typed)}</b>` : l ? esc(l.title) : w ? `<span class="muted">Free. Next lesson starts ${esc(E.fmtDate(w.startOn))}: ${esc(w.title)}</span>` : '<span class="muted">No lesson planned</span>';
   const state = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const rems = E.remindersFor(st, d, b.id);
   const remLine = rems.length ? `<div class="wrem">${rems.map(r => `<span class="${r.done ? 'done' : ''}">📝 ${esc(r.text)}</span>`).join('')}</div>` : '';
   return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
     <span class="wtime">${time}</span>
     <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${remLine}</div>
-    ${past ? '' : `<span class="grip" data-act="grip" ${where} data-lesson="${e.lessonId || ''}" aria-label="Drag to another day">⠿</span>`}</div>`;
+    ${past || e.typed ? '' : `<span class="grip" data-act="grip" ${where} data-lesson="${e.lessonId || ''}" aria-label="Drag to another day">⠿</span>`}</div>`;
 }
 
 // ---------------- Plans ----------------
@@ -510,7 +513,10 @@ async function syncSheet({ quiet = false } = {}) {
 
 // ---------------- sheets ----------------
 const sheet = () => $('#sheet');
-function openSheet(html) { $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal(); }
+function openSheet(html) {
+  $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal();
+  const pt = $('#ptIn'); if (pt) { pt.focus(); pt.select(); } // ready to type over
+}
 function closeSheet() { if (sheet().open) sheet().close(); }
 sheet().addEventListener('click', e => { if (e.target === sheet()) closeSheet(); });
 
@@ -695,9 +701,9 @@ function blockMenu(blockId, date, lessonId) {
   if (!base) return;
   const l = st.lessons[lessonId];
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(base.time)}</h2>
-    ${l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
+    ${cur.classId && date >= today() ? planBox(cur, date, l) : l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}` : ''}
-    ${cur.classId && date >= today() ? moveBox(cur, date, lessonId) : ''}
+    ${cur.classId && !E.dayPlanFor(st, date, blockId) && date >= today() ? moveBox(cur, date, lessonId) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
       <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
     <div class="section-title">Change this block for ${esc(E.fmtDate(date))} only</div>
@@ -708,6 +714,33 @@ function blockMenu(blockId, date, lessonId) {
       <label class="field">Notes for this day (optional)<textarea id="ovNotes" rows="3" placeholder="Gym, 10:00. Bring the class at 9:55.">${esc(st.dayNotes[date]?.[blockId]?.notes || '')}</textarea></label></div>
     <div class="actions"><button class="btn primary" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
     ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : `<button class="btn" data-act="closeSheet">Cancel</button>`}</div>`);
+}
+
+// ---------------- typing what a class period does for one day ----------------
+// The first thing in a class period's sheet: one box. Enter saves it for that day only. It shows everywhere,
+// supply plans included. Over a planned lesson, that lesson moves on to the class's next period.
+function planBox(cur, date, l) {
+  const typed = E.dayPlanFor(st, date, cur.id);
+  const name = E.className(st, cur.classId);
+  const hint = typed ? `For ${E.fmtDate(date)} only. Clear the box and save to go back to the planned lesson.`
+    : l ? `Type over it to do something else on ${E.fmtDate(date)}. “${l.title}” then moves to the next ${name} class.`
+    : `For ${E.fmtDate(date)} only. It shows on Today, Week, the day sheet and the supply plan.`;
+  return `<form data-form="planType" data-date="${date}" data-block="${cur.id}" data-lesson="${l?.id || ''}">
+    <label class="section-title" for="ptIn" style="display:block">${chip(cur.classId)} What's the plan for this period?</label>
+    <div class="rem-add"><input id="ptIn" class="input" name="t" maxlength="300" autocomplete="off" enterkeyhint="done" value="${esc(typed || l?.title || '')}" placeholder="Review cards"><button class="btn primary">Save</button></div>
+    <p class="small muted" style="margin:4px 0 0">${esc(hint)}</p></form>`;
+}
+function savePlanType(f) {
+  const d = f.dataset, text = f.querySelector('input').value.trim();
+  const typed = E.dayPlanFor(st, d.date, d.block), l = st.lessons[d.lesson];
+  if (text === (typed || l?.title || '')) return closeSheet();
+  if (!text && !typed) return closeSheet();
+  E.setDayPlan(st, d.date, d.block, l && !typed && text === l.title ? '' : text);
+  closeSheet();
+  if (!text) return save('Back to the planned lesson');
+  let msg = `${E.fmtDate(d.date)}: ${text}`;
+  if (l && !typed) { const w = E.plan(st, today()).when[l.id]; msg += `. “${l.title}” moves to ${w ? E.fmtDate(w) : 'later'}`; }
+  save(msg);
 }
 
 // ---------------- moving a lesson to another day ----------------
@@ -758,6 +791,7 @@ function oneOffSheet(cur, date, lessonId) {
   const what = cur.classId ? E.className(st, cur.classId) : E.blockName(cur);
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
     <p class="muted" style="margin-top:0">${esc(what)}, added for this day only.</p>
+    ${cur.classId && date >= today() ? planBox(cur, date, l) : ''}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, cur.id, { edit: date >= today(), open: true })}` : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
     <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}</button>
@@ -1011,7 +1045,7 @@ function supplySheet(date) {
   const pl = E.plan(st, today());
   const days = dates.map(d => ({ d, e: D.dayEntries(st, d, pl) }));
   const classes = days.flatMap(x => x.e.filter(e => e.kind === 'class'));
-  const missing = classes.filter(e => !e.lesson || !(e.lesson.parts.steps || e.lesson.parts.flow || e.lesson.parts.other));
+  const missing = classes.filter(e => !e.typed && (!e.lesson || !(e.lesson.parts.steps || e.lesson.parts.flow || e.lesson.parts.other)));
   openSheet(`<h2>Supply plan</h2>
     <div class="row wrap"><label class="field grow" style="margin:0">Starting
       <input type="date" id="spDate" value="${esc(ui.supplyDate)}" min="${today()}" data-chg="spDate"></label>
@@ -1420,6 +1454,10 @@ document.addEventListener('click', e => {
   if (el.tagName === 'A') e.preventDefault();
   const fn = A[el.dataset.act];
   if (fn) fn({ ...el.dataset }, el, e);
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('form[data-form="planType"]'); if (!f) return;
+  e.preventDefault(); savePlanType(f);
 });
 // Add a reminder: Enter or the Add button. The box stays open for the next one.
 document.addEventListener('submit', e => {

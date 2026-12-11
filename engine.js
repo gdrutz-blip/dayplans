@@ -33,6 +33,7 @@ export function defaultState() {
     overrides: {}, // date -> {blockId: classId | '' (no class) | '@prep' | '@other' | '@skip' (not on that day)}
     dayNotes: {}, // date -> {blockId: {label, notes}} : a name and notes for that one day only
     extraBlocks: {}, // date -> [{id,time,classId|null,kind,label,replaces:[blockId]}] : blocks added for one day only
+    dayPlans: {}, // date -> {blockId: text} : what a class period does that day instead of a lesson ("Review cards")
     reminders: {}, // date -> {blockId: [{id,text,done}]} : private reminders for one class on one day. Never in supply plans.
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
     anchors: [], // [{id,classId,date,label,lastLessonId,review}]
@@ -141,6 +142,17 @@ export function clock(min) { const h = Math.floor(min / 60) % 12 || 12; return `
 
 // ---------- one-day changes: added blocks and moved classes ----------
 export const SKIP = '@skip';
+// A typed plan for one class period on one day ("Review cards"). The period then takes no lesson,
+// so the class's lessons carry on from its next period. Empty text puts the planned lesson back.
+export function dayPlanFor(st, date, blockId) { return st.dayPlans?.[date]?.[blockId] || ''; }
+export function setDayPlan(st, date, blockId, text) {
+  const t = String(text || '').trim();
+  clearMark(st, date, blockId);
+  st.dayPlans ||= {};
+  if (t) (st.dayPlans[date] ||= {})[blockId] = t;
+  else if (st.dayPlans[date]) { delete st.dayPlans[date][blockId]; if (!Object.keys(st.dayPlans[date]).length) delete st.dayPlans[date]; }
+  return t;
+}
 // Private reminders on one block for one day ("Touch base with Alex"). Kept apart from dayNotes,
 // because dayNotes on Prep and Other blocks go to the supply teacher and these never do.
 export function remindersFor(st, date, blockId) { return st.reminders?.[date]?.[blockId] || []; }
@@ -187,6 +199,7 @@ export function removeOneOff(st, date, id) {
   if (!st.extraBlocks[date].length) delete st.extraBlocks[date];
   const ov = st.overrides[date];
   if (ov) { for (const r of x.replaces || []) if (ov[r] === SKIP) delete ov[r]; if (!Object.keys(ov).length) delete st.overrides[date]; }
+  if (st.dayPlans?.[date]?.[id]) setDayPlan(st, date, id, '');
   // Reminders on it go back to the block it replaced, so none are lost.
   const rem = st.reminders?.[date]?.[id];
   if (rem) {
@@ -229,6 +242,8 @@ export function plan(st, today, horizon = 200) {
         if (e.r === 'done') when[e.l] = d;
         continue;
       }
+      const typed = st.dayPlans?.[d]?.[b.id];
+      if (typed) { out.push({ block: b, classId: b.classId, lessonId: null, typed }); continue; }
       const q = queues[b.classId] || [];
       const idx = q.findIndex(id => !used.has(id));
       if (idx < 0) { out.push({ block: b, classId: b.classId, lessonId: null }); continue; }
@@ -250,7 +265,8 @@ export function pastDay(st, date) {
   const log = st.log[date] || {};
   return blocksFor(st, date).map(b => {
     const e = log[b.id];
-    return { block: b, classId: b.classId, lessonId: e && st.lessons[e.l] ? e.l : null, result: e?.r || (b.classId ? 'unrecorded' : undefined) };
+    const typed = b.classId && !(e && st.lessons[e.l]) ? st.dayPlans?.[date]?.[b.id] : undefined;
+    return { block: b, classId: b.classId, lessonId: e && st.lessons[e.l] ? e.l : null, result: typed ? undefined : e?.r || (b.classId ? 'unrecorded' : undefined), ...(typed ? { typed } : {}) };
   });
 }
 
