@@ -113,3 +113,37 @@ table.mini td { padding: 4px 2px; vertical-align: top; }
 .supply .notes { white-space: pre-wrap; }
 @media print { nav#tabs, header#top button { display: none; } body { padding: 0; } .details { display: block !important; } }
 .start-tag { font-size: 11px; background: #e6f0fb; color: #163a5c; border-radius: 6px; padding: 1px 5px; margin-left: 4px; white-space: nowrap; }
+
+/* Week tab */
+.full-w { width: 100%; margin: 4px 0 10px; }
+.w100 { width: 100%; }
+.weeknav { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.week { display: grid; gap: 10px; }
+.wday { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; transition: background .1s; }
+.wday.is-today { border-color: var(--brand); }
+.wday.drop { background: #eef4fb; outline: 2px dashed var(--brand); outline-offset: -2px; }
+.whead { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; background: #f8f9fb; border-bottom: 1px solid var(--line); font-size: 14px; min-height: 40px; }
+.whead b { cursor: pointer; }
+.wday.is-today .whead { background: #eef4fb; }
+.wrow { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 10px; border-top: 1px solid var(--line); min-height: 48px; cursor: pointer; }
+.whead + .wrow { border-top: 0; }
+.wrow.cls { border-left: 4px solid var(--c); padding-left: 8px; }
+.wrow.slot { min-height: 30px; padding-top: 3px; padding-bottom: 3px; color: var(--muted); font-size: 13px; background: #fcfcfd; }
+.wrow.slot.kind-other { color: #3b4a5f; }
+.wtime { font-size: 12px; color: var(--muted); min-width: 34px; }
+.wcls { font-size: 12px; font-weight: 600; color: var(--c); }
+.wtitle { font-size: 14px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.wrow.is-done .wtitle::before { content: '✓ '; color: var(--ok); font-weight: 700; }
+.wrow.is-notdone .wtitle::before { content: '↻ '; color: var(--warn); font-weight: 700; }
+.grip { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: 22px; line-height: 1;
+  color: #98a2b3; padding: 10px 10px; cursor: grab; border-radius: 8px; }
+.grip:active { background: #eef4fb; color: var(--brand); }
+.wrow.dragging { opacity: .35; }
+.ghost { position: fixed; z-index: 30; pointer-events: none; background: #fff; border-radius: 10px; border: 1px solid var(--line);
+  box-shadow: 0 10px 28px rgba(16,24,40,.28); opacity: .95; }
+body.dragging-on { user-select: none; -webkit-user-select: none; }
+.daypick { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (min-width: 900px) {
+  body.wide main { max-width: 1280px; }
+  .week { grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: start; }
+}
