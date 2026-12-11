@@ -3,6 +3,7 @@
 A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught at the end of the day, and it lines up the next lessons for every class on its own.
 
 - **Today**: each block from your timetable with its next lesson, links and a Done / Not done button. Not done lessons come back next class. Every class moves on its own.
+- **Prep, Other and Break blocks**: every block that isn't a class is Prep, Other (assemblies, activities) or a Break. Tap **+ Note** on one in Today for notes on that day only or for every week (Prep starts with every week, Other with that day only). To make a class an assembly for one day, tap its **⋯**, pick **Other**, and give it a name and notes.
 - **Next 3 days**: what's coming, by subject or by day.
 - **Plans**: each class's lesson list with projected dates, date anchors ("Dec 16 unit test") that show whether you're on track and when teaching must stop for review, insert extra lessons, reorder, swap, copy to the other section.
 - **Start on a date**: hold a unit or lesson until a date ("Water Systems starts Jan 4"). Tap the unit name (or a lesson) in Plans, pick the date, and that lesson and everything after it in the class waits, on that class's own periods, skipping PA days and holidays. Earlier lessons stay put, and the same unit in the other section can get the same date.
@@ -28,7 +29,7 @@ In the app: **Setup → Backup → Restore backup**, and choose `day-plans-start
 
 - Columns are Day 1, Day 2… (or Mon–Fri). The first column is the period and its time, like `Period 1 9:00 - 9:40am`.
 - A cell names the subject and the class (`Science 8A`), or a teacher's name (`Science Drutz`): pick which class each name means.
-- Cells that aren't a class (Prep, Lit Support) show as labels. Rows called Recess or Lunch become breaks.
+- Cells that aren't a class become Prep (cells that say Prep) or Other (anything else, like Lit Support). Rows called Recess or Lunch become breaks.
 - A blank cell joins the period above it, like a merged cell, so a 60-minute math block stays one lesson.
 - Leave **Add the YRDSB 2026–27 elementary calendar** ticked to add the PA days, holidays and breaks, then check that the day number shown for today (or the next school day) is right. The cycle counts on from there and skips every no-school day.
 

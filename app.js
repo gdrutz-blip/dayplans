@@ -21,7 +21,8 @@ function migrate(s) {
   out.timetable = { ...d.timetable, ...(s.timetable || {}) };
   out.cycle = { ...d.cycle, ...(s.cycle || {}) };
   out.sheet = { ...d.sheet, ...(s.sheet || {}) };
-  return out;
+  out.dayNotes = { ...(s.dayNotes || {}) };
+  return E.migrateKinds(out);
 }
 function loadLocal() {
   try { const raw = localStorage.getItem(LS_KEY); if (raw) return migrate(JSON.parse(raw)); } catch (e) { console.warn(e); }
@@ -155,10 +156,25 @@ function viewToday() {
   return html;
 }
 
+// Prep, Other and Break blocks: the name, a "changed" tag, every-week notes, then notes for this day only.
+function slotCard(e, date, past) {
+  const b = e.block, kind = E.kindOf(b);
+  const dn = st.dayNotes[date]?.[b.id];
+  const name = E.blockName(b, dn);
+  const weekly = b.notes || '', daily = dn?.notes || '';
+  const edit = !past && date >= today();
+  const btn = edit ? `<button class="btn ghost sm" data-act="slotSheet" data-block="${b.id}" data-date="${date}">${weekly || daily ? '✎ Notes' : '+ Note'}</button>` : '';
+  if (kind === 'break' && !weekly && !daily && !b.changed) return `<div class="break"><span class="time">${esc(b.time)}</span><span class="grow">${esc(name)}</span>${btn}</div>`;
+  return `<div class="slot kind-${kind}">
+    <div class="row"><span class="time">${esc(b.time)}</span><span class="slot-name">${esc(name)}</span>${b.changed ? '<span class="small muted">changed</span>' : ''}<span class="grow"></span>${btn}</div>
+    ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}
+    ${daily ? `<div class="note">${weekly ? '<b>This day:</b> ' : ''}${esc(daily)}</div>` : ''}
+  </div>`;
+}
+
 function blockCard(e, date, interactive, past) {
   const b = e.block;
-  if (!e.classId) return `<div class="break"><span class="time">${esc(b.time)}</span><span>${esc(b.label || 'Break')}</span>
-    ${date >= today() && b.changed ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}">Undo</button>` : ''}</div>`;
+  if (!e.classId) return slotCard(e, date, past);
   const l = st.lessons[e.lessonId];
   const stateCls = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const key = `${date}:${b.id}`;
@@ -247,19 +263,26 @@ function viewSetup() {
   const blocks = st.timetable[wd] || (st.timetable[wd] = []);
   const nDays = st.cycle.on ? Number(st.cycle.length) || 5 : 5;
   const todayKey = E.dayKey(st, today());
-  const classOpts = sel => `<option value="">— Break / prep / other —</option>` + st.classes.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('');
+  const kindLabels = { prep: 'Prep', other: 'Other (assembly, activity…)', break: 'Break (recess, lunch)' };
+  const classOpts = b => {
+    const k = E.kindOf(b);
+    return Object.entries(kindLabels).map(([v, t]) => `<option value="@${v}" ${k === v ? 'selected' : ''}>${t}</option>`).join('') +
+      `<optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}" ${c.id === b.classId ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup>`;
+  };
+  const namePh = { prep: 'Prep', other: 'Lit Support, Assembly…', break: 'Recess, Lunch' };
   let html = `<div class="section-title">Timetable</div>
     <div class="card"><label class="check"><input type="checkbox" data-chg="cycleOn" ${st.cycle.on ? 'checked' : ''}> My school uses a Day 1–${nDays} cycle (not Mon–Fri)</label>
       ${st.cycle.on ? `<div class="row wrap"><span>Today (${esc(E.fmtDate(today()))}) is</span>
         <select class="input" style="width:auto" data-chg="cycleToday"><option value="">no school</option>${Array.from({ length: nDays }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === todayKey ? 'selected' : ''}>Day ${n}</option>`).join('')}</select></div>
         <p class="small muted">The cycle moves one day per school day and skips weekends and the no-school days below.</p>` : ''}</div>
     <div class="chips">${Array.from({ length: nDays }, (_, i) => i + 1).map(d => `<button class="${d === wd ? 'on' : ''}" data-act="setupDay" data-d="${d}">${esc(E.dayName(st, d))}</button>`).join('')}</div>
-    <div class="card">${blocks.length ? '' : '<p class="muted">No blocks yet. Add each period in order, including recess and lunch if you like.</p>'}
+    <div class="card">${blocks.length ? '<p class="small muted" style="margin-top:0">Each block is a class, Prep, Other (assemblies, activities) or a Break. Prep and Other can hold notes.</p>' : '<p class="muted">No blocks yet. Add each period in order, including recess and lunch if you like.</p>'}
     ${blocks.map((b, i) => `<div class="row" style="margin-bottom:8px">
       <input class="input" style="width:112px" value="${esc(b.time)}" placeholder="8:50" data-chg="blockTime" data-i="${i}">
       <div class="grow">
-        <select class="input" data-chg="blockCls" data-i="${i}">${classOpts(b.classId)}</select>
-        ${b.classId ? '' : `<input class="input" value="${esc(b.label)}" placeholder="Recess, Lunch, Prep…" data-chg="blockLabel" data-i="${i}">`}
+        <select class="input" data-chg="blockCls" data-i="${i}">${classOpts(b)}</select>
+        ${b.classId ? '' : `<input class="input" value="${esc(b.label)}" placeholder="Name (optional): ${namePh[E.kindOf(b)]}" data-chg="blockLabel" data-i="${i}" aria-label="Name">
+        <textarea class="input" rows="1" placeholder="Notes for every ${esc(E.dayName(st, wd))} (optional)" data-chg="blockNotes" data-i="${i}" aria-label="Notes">${esc(b.notes || '')}</textarea>`}
       </div>
       <button class="btn sm" data-act="blockUp" data-i="${i}" aria-label="Move up">↑</button>
       <button class="btn sm danger" data-act="blockDel" data-i="${i}" aria-label="Remove">✕</button></div>`).join('')}
@@ -496,10 +519,48 @@ function blockMenu(blockId, date, lessonId) {
     ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
       <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
     <div class="section-title">Change this block for ${esc(E.fmtDate(date))} only</div>
-    <select class="input" id="ovSel"><option value="__none">No lesson (assembly, trip, other)</option>
-      ${st.classes.map(c => `<option value="${c.id}" ${c.id === cur.classId ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</select>
+    <select class="input" id="ovSel" data-chg="ovSel"><option value="@other">Other (assembly, trip, activity)</option><option value="@prep">Prep</option>
+      <optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}" ${c.id === cur.classId ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup></select>
+    <div id="ovNoteBox" ${cur.classId ? 'hidden' : ''}>
+      <label class="field">Name for this day (optional)<input id="ovName" placeholder="Assembly" value="${esc(st.dayNotes[date]?.[blockId]?.label || '')}"></label>
+      <label class="field">Notes for this day (optional)<textarea id="ovNotes" rows="3" placeholder="Gym, 10:00. Bring the class at 9:55.">${esc(st.dayNotes[date]?.[blockId]?.notes || '')}</textarea></label></div>
     <div class="actions"><button class="btn primary" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
     ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : `<button class="btn" data-act="closeSheet">Cancel</button>`}</div>`);
+}
+
+function setDayNote(date, blockId, label, notes) {
+  label = String(label || '').trim(); notes = String(notes || '').trim();
+  const day = st.dayNotes[date] || {};
+  if (label || notes) day[blockId] = { ...(label ? { label } : {}), ...(notes ? { notes } : {}) };
+  else delete day[blockId];
+  if (Object.keys(day).length) st.dayNotes[date] = day; else delete st.dayNotes[date];
+}
+
+// Notes on a Prep, Other or Break block. Other shows the notes for this day only first (an assembly
+// is usually one day); Prep shows the notes for every week first. Both boxes are always there.
+function slotSheet(blockId, date) {
+  const base = (st.timetable[E.dayKey(st, date)] || []).find(b => b.id === blockId);
+  const cur = E.blocksFor(st, date).find(b => b.id === blockId);
+  if (!base || !cur) return;
+  const kind = E.kindOf(cur), dn = st.dayNotes[date]?.[blockId] || {};
+  const weeklyOk = !base.classId && E.kindOf(base) === kind; // a class turned into Other for one day has no weekly notes
+  const dayShort = E.fmtDate(date);
+  const daily = `<label class="field">Name for ${esc(dayShort)} only (optional)<input id="snName" value="${esc(dn.label || '')}" placeholder="${kind === 'other' ? 'Assembly, Terry Fox Run…' : esc(E.blockName(cur))}"></label>
+    <label class="field">Notes for ${esc(dayShort)} only<textarea id="snDaily" rows="3" placeholder="${kind === 'other' ? 'Gym at 10:00. Bring the class at 9:55.' : 'Call the bus company.'}">${esc(dn.notes || '')}</textarea></label>`;
+  const weekly = weeklyOk ? `<label class="field">Notes for every ${esc(E.dayName(st, E.dayKey(st, date)))}<textarea id="snWeekly" rows="3" placeholder="${kind === 'prep' ? 'Photocopying, marking, email parents.' : 'Room, who to see, what to bring.'}">${esc(base.notes || '')}</textarea></label>` : '';
+  const kindChoices = `<select class="input" id="ovSel">
+      <option value="@prep" ${kind === 'prep' ? 'selected' : ''}>Prep</option><option value="@other" ${kind === 'other' ? 'selected' : ''}>Other (assembly, trip, activity)</option>
+      ${E.kindOf(base) === 'break' ? `<option value="@break" ${kind === 'break' ? 'selected' : ''}>Break</option>` : ''}
+      <optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}">${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup></select>`;
+  openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
+    <p class="muted" style="margin-top:0">${esc(E.blockName(cur, dn))}${cur.changed ? ' (changed for this day)' : ''}</p>
+    ${kind === 'prep' ? weekly + daily : daily + weekly}
+    <div class="actions"><button class="btn primary" data-act="slotSave" data-block="${blockId}" data-date="${date}">Save notes</button>
+      <button class="btn" data-act="closeSheet">Cancel</button></div>
+    <div class="section-title">Change this block for ${esc(dayShort)} only</div>
+    ${kindChoices}
+    <div class="actions"><button class="btn" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
+    ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : ''}</div>`);
 }
 
 function unitSheet(si) {
@@ -587,7 +648,7 @@ function ttPreview() {
   const all = [...p.problems, ...problems.map(c => `No class for “${c}”. It will show as a label.`)];
   $('#ttPreview').innerHTML = (all.length ? `<div class="banner warn">${all.map(esc).join('<br>')}</div>` : '') +
     Array.from({ length: p.nDays }, (_, i) => i + 1).map(d => `<b>Day ${d}</b><table class="mini">${(days[d] || []).map(b =>
-      `<tr><td class="time" style="width:90px">${esc(b.time)}</td><td>${b.classId ? chip(b.classId) : `<span class="muted">${esc(b.label)}</span>`}</td></tr>`).join('')}</table>`).join('');
+      `<tr><td class="time" style="width:90px">${esc(b.time)}</td><td>${b.classId ? chip(b.classId) : `<span class="muted">${esc(b.label)}${E.KINDS[b.kind] && E.KINDS[b.kind] !== b.label ? ` <span class="small">(${E.KINDS[b.kind]})</span>` : ''}</span>`}</td></tr>`).join('')}</table>`).join('');
 }
 function applyImportedTimetable() {
   const p = tt.parsed;
@@ -631,7 +692,7 @@ function supplySnapshot() {
     made: Date.now(), notes: st.supply.notes,
     days: days.map(d => ({ date: d, blocks: (pl.days[d] || []).map(e => {
       const l = st.lessons[e.lessonId]; const c = E.getClass(st, e.classId);
-      return { time: e.block.time, label: e.classId ? '' : (e.block.label || 'Break'), cls: c ? `${c.subject} ${c.section}` : '', color: c?.color,
+      return { time: e.block.time, label: e.classId ? '' : E.blockName(e.block, st.dayNotes[d]?.[e.block.id]), cls: c ? `${c.subject} ${c.section}` : '', color: c?.color,
         title: l?.title || (e.classId ? 'No lesson planned' : ''), unit: unitTitle(l), note: l?.note || '', details: l?.details || '', links: l?.links || [] };
     }) })),
   };
@@ -719,12 +780,28 @@ const A = {
   },
   ovSave: d => {
     const v = $('#ovSel').value;
-    (st.overrides[d.date] ||= {})[d.block] = v === '__none' ? '' : v;
+    const base = (st.timetable[E.dayKey(st, d.date)] || []).find(b => b.id === d.block);
+    // Picking what the timetable already has is the same as going back to it.
+    const same = base && (base.classId ? v === base.classId : v === '@' + E.kindOf(base));
+    if (same) { if (st.overrides[d.date]) delete st.overrides[d.date][d.block]; }
+    else (st.overrides[d.date] ||= {})[d.block] = v;
+    if (st.overrides[d.date] && !Object.keys(st.overrides[d.date]).length) delete st.overrides[d.date];
     if (st.log[d.date]) delete st.log[d.date][d.block];
-    closeSheet(); save('Changed for this day only');
+    if (v.startsWith('@') && $('#ovName')) setDayNote(d.date, d.block, $('#ovName').value, $('#ovNotes').value);
+    if (!v.startsWith('@') && base && !base.classId) setDayNote(d.date, d.block, '', ''); // now a class that day
+    closeSheet(); save(same ? 'Back to the usual timetable' : 'Changed for this day only');
+  },
+  slotSheet: d => slotSheet(d.block, d.date),
+  slotSave: d => {
+    const base = (st.timetable[E.dayKey(st, d.date)] || []).find(b => b.id === d.block);
+    if (base && !base.classId && $('#snWeekly')) { const v = $('#snWeekly').value.trim(); if (v) base.notes = v; else delete base.notes; }
+    setDayNote(d.date, d.block, $('#snName')?.value, $('#snDaily').value);
+    closeSheet(); save('Notes saved');
   },
   ovClear: d => {
     if (st.overrides[d.date]) { delete st.overrides[d.date][d.block]; if (!Object.keys(st.overrides[d.date]).length) delete st.overrides[d.date]; }
+    const base = (st.timetable[E.dayKey(st, d.date)] || []).find(b => b.id === d.block);
+    if (base?.classId) setDayNote(d.date, d.block, '', ''); // the class is back, so that day's name and notes go
     closeSheet(); save('Back to the usual timetable');
   },
   aheadMode: d => { ui.ahead = d.m; render(); },
@@ -833,7 +910,7 @@ const A = {
   setupDay: d => { ui.setupDay = Number(d.d); render(); },
   blockAdd: () => {
     const list = st.timetable[ui.setupDay];
-    list.push({ id: E.uid(), time: '', classId: null, label: '' }); save();
+    list.push({ id: E.uid(), time: '', classId: null, label: '', kind: 'prep' }); save();
   },
   blockUp: d => { const list = st.timetable[ui.setupDay]; const i = Number(d.i); if (i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]]; save(); },
   blockDel: d => { st.timetable[ui.setupDay].splice(Number(d.i), 1); save(); },
@@ -873,6 +950,7 @@ async function authDo(fn) {
 }
 
 const CHG = {
+  ovSel: (d, el) => { const box = $('#ovNoteBox'); if (box) box.hidden = !el.value.startsWith('@'); },
   cycleOn: (d, el) => {
     st.cycle.on = el.checked;
     if (el.checked && !st.cycle.anchorDate) { st.cycle.anchorDate = today(); st.cycle.anchorDay = 1; }
@@ -885,7 +963,17 @@ const CHG = {
   sheetUrl: (d, el) => { st.sheet.url = el.value.trim(); st.sheet.lastError = ''; save(); if (st.sheet.url) syncSheet(); },
   sheetTabs: (d, el) => { st.sheet.tabs = el.value.trim(); save(); if (st.sheet.url) syncSheet(); },
   blockTime: (d, el) => { st.timetable[ui.setupDay][d.i].time = el.value.trim(); sortDay(); save(); },
-  blockCls: (d, el) => { st.timetable[ui.setupDay][d.i].classId = el.value || null; save(); },
+  blockCls: (d, el) => {
+    const b = st.timetable[ui.setupDay][d.i];
+    if (el.value.startsWith('@')) {
+      const k = el.value.slice(1);
+      // A block still named after its old type ("Prep", "Break") takes the new type's name.
+      if (!b.classId && b.label && Object.values(E.KINDS).map(x => x.toLowerCase()).includes(b.label.toLowerCase())) b.label = '';
+      b.classId = null; b.kind = k;
+    } else { b.classId = el.value || null; }
+    save();
+  },
+  blockNotes: (d, el) => { const b = st.timetable[ui.setupDay][d.i]; const v = el.value.trim(); if (v) b.notes = v; else delete b.notes; save('Saved'); },
   blockLabel: (d, el) => { st.timetable[ui.setupDay][d.i].label = el.value.trim(); save(); },
   supplyNotes: (d, el) => { st.supply.notes = el.value; save('Saved'); },
   supplyDays: (d, el) => { st.supply.days = Number(el.value); save(); },

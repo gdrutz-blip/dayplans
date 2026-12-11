@@ -59,7 +59,14 @@ nav#tabs button.on { color: var(--brand); font-weight: 600; }
 .seg .btn.notdone.on { background: var(--warn); color: #fff; border-color: var(--warn); }
 .block.is-done { border-left: 5px solid var(--ok); }
 .block.is-notdone { border-left: 5px solid var(--warn); }
-.break { padding: 6px 14px; margin: 0 0 10px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; }
+.break { padding: 6px 14px; margin: 0 0 10px; color: var(--muted); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+.slot { border-radius: var(--radius); padding: 8px 14px; margin: 0 0 10px; font-size: 14px; border: 1px solid var(--line); background: #f9fafb; }
+.slot .slot-name { font-weight: 600; }
+.slot .note { margin-top: 4px; }
+.slot.kind-prep { background: #eef4fb; border-color: #d5e3f3; }
+.slot.kind-other { background: var(--warnbg); border-color: #f6d3ae; border-left: 5px solid var(--warn); }
+.slot.kind-break { background: transparent; border-style: dashed; }
+.break .btn.sm, .slot .btn.sm { min-height: 28px; padding: 2px 8px; }
 .banner { border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 14px; }
 .banner.ok { background: var(--okbg); color: #0b4f2e; }
 .banner.warn { background: var(--warnbg); color: #7a2e0e; }

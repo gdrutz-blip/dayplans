@@ -26,11 +26,12 @@ export function defaultState() {
   return {
     v: 1, updatedAt: 0,
     classes, units: {}, lessons: {},
-    timetable: { 1: [], 2: [], 3: [], 4: [], 5: [] }, // weekday or cycle day -> [{id,time,classId|null,label}]
+    timetable: { 1: [], 2: [], 3: [], 4: [], 5: [] }, // weekday or cycle day -> [{id,time,classId|null,label,kind,notes}]
     cycle: { on: false, length: 5, anchorDate: null, anchorDay: 1 }, // Day 1-5 rotation instead of Mon-Fri
     sheet: { url: '', tabs: '', lastSync: 0, lastError: '' }, // live lesson list from a Google Sheet
     noSchool: [], // [{date,label}]
-    overrides: {}, // date -> {blockId: classId | ''}
+    overrides: {}, // date -> {blockId: classId | '' (no class) | '@prep' | '@other'}
+    dayNotes: {}, // date -> {blockId: {label, notes}} : a name and notes for that one day only
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
     anchors: [], // [{id,classId,date,label,lastLessonId,review}]
     supply: { notes: '', shareId: null, live: false, days: 3 },
@@ -66,12 +67,47 @@ export function dayKey(st, date) {
 }
 export function dayName(st, key) { return st.cycle?.on ? `Day ${key}` : WEEKDAYS[key]; }
 
+// ---------- blocks that aren't a class: Prep, Other (assembly, activity…) or Break (recess, lunch) ----------
+export const KINDS = { prep: 'Prep', other: 'Other', break: 'Break' };
+// A first guess from the block's name, for blocks saved before blocks had a kind.
+export function guessKind(label) {
+  const t = String(label || '').trim().toLowerCase();
+  if (!t || t === 'break' || /\b(prep|planning|spare)\b/.test(t)) return 'prep';
+  if (/\b(recess|lunch|nutrition|break)\b/.test(t)) return 'break';
+  return 'other';
+}
+export function kindOf(b) {
+  if (b.classId) return 'class';
+  return KINDS[b.kind] ? b.kind : guessKind(b.label);
+}
+// What a block that isn't a class is called on a date: that day's name, else its own, else its kind.
+export function blockName(b, dayNote) {
+  return dayNote?.label || (b.label && b.label.toLowerCase() !== 'break' ? b.label : '') || KINDS[kindOf(b)] || '';
+}
+// Give every block that isn't a class a kind. Old blocks with no name, or named "Break", become Prep.
+export function migrateKinds(st) {
+  for (const list of Object.values(st.timetable || {})) for (const b of list || []) {
+    if (b.classId) continue;
+    if (!KINDS[b.kind]) b.kind = guessKind(b.label);
+    if (b.kind === 'prep' && String(b.label || '').trim().toLowerCase() === 'break') b.label = 'Prep';
+  }
+  return st;
+}
+
 export function blocksFor(st, date) {
   const key = dayKey(st, date);
   if (key == null) return [];
   const base = st.timetable[key] || [];
   const ov = st.overrides[date] || {};
-  return base.map(b => (b.id in ov) ? { ...b, classId: ov[b.id] || null, changed: true, label: ov[b.id] ? b.label : (b.classId ? 'No lesson (changed for this day)' : b.label) } : b);
+  return base.map(b => {
+    if (!(b.id in ov)) return b;
+    const v = ov[b.id];
+    if (v && v !== '@prep' && v !== '@other') return { ...b, classId: v, changed: true };
+    // '' = no class this day: a class becomes Other, a Prep or Other block stays as it is.
+    const kind = v === '@prep' ? 'prep' : v === '@other' ? 'other' : b.classId ? 'other' : kindOf(b);
+    if (!b.classId && kindOf(b) === kind) return { ...b, changed: true };
+    return { ...b, classId: null, kind, label: '', notes: '', changed: true };
+  });
 }
 
 // Simulate the plan forward from `today`.

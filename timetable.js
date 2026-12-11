@@ -1,7 +1,7 @@
 // Timetable import: turn a pasted timetable grid (from Word, Google Docs, a .txt or .csv file)
 // into Day 1-N blocks, and the school-year calendar that keeps the day cycle on real dates.
 // Pure logic: no DOM, no network.
-import { norm, uid, addDays, weekday, parseCSV } from './engine.js';
+import { norm, uid, addDays, weekday, parseCSV, guessKind } from './engine.js';
 
 // ---------- built-in data ----------
 
@@ -175,7 +175,7 @@ export function namesToMap(st, parsed) {
   return Object.fromEntries(names);
 }
 
-// Day number -> [{time, classId|null, label}], plus cells it couldn't place.
+// Day number -> [{time, classId|null, label, kind}], plus cells it couldn't place.
 // Blank cells continue the block above (merged cells come through blank when copied).
 export function toBlocks(st, parsed, nameMap = {}) {
   const days = {}; const problems = [];
@@ -183,7 +183,7 @@ export function toBlocks(st, parsed, nameMap = {}) {
     const out = []; let open = null;
     for (const r of parsed.rows) {
       if (r.isBreak) {
-        out.push({ start: r.start, end: r.end, classId: null, label: r.label || 'Break' });
+        out.push({ start: r.start, end: r.end, classId: null, label: r.label || 'Break', kind: 'break' });
         open = null; continue;
       }
       const cell = r.cells[d - 1];
@@ -197,10 +197,10 @@ export function toBlocks(st, parsed, nameMap = {}) {
         if (c) { classId = c.id; label = ''; }
         else if (!problems.includes(cell)) problems.push(cell);
       }
-      open = { start: r.start, end: r.end, classId, label };
+      open = { start: r.start, end: r.end, classId, label, kind: classId ? undefined : guessKind(label) };
       out.push(open);
     }
-    days[d] = out.map(b => ({ time: timeRange(b.start, b.end), classId: b.classId, label: b.label }));
+    days[d] = out.map(b => ({ time: timeRange(b.start, b.end), classId: b.classId, label: b.label, ...(b.classId ? {} : { kind: b.kind }) }));
   }
   return { days, problems };
 }
@@ -230,15 +230,17 @@ export function nextSchoolDay(date, noSchool) {
 }
 
 // Replace the timetable. Blocks keep their old id when the same day has the same class at the
-// same start time, so past ticks stay attached.
+// same start time, so past ticks stay attached (and notes on Prep and Other blocks stay too).
 export function applyTimetable(st, days, { nDays, noSchool, anchorDate, anchorDay }) {
   const start = t => (/^(\d{1,2}:\d{2})/.exec(t || '') || [])[1] || t;
   for (let d = 1; d <= nDays; d++) {
     const old = [...(st.timetable[d] || [])];
     st.timetable[d] = (days[d] || []).map(b => {
       const i = old.findIndex(o => o.classId === b.classId && start(o.time) === start(b.time) && (b.classId || o.label === b.label));
-      const id = i >= 0 ? old.splice(i, 1)[0].id : uid();
-      return { id, time: b.time, classId: b.classId, label: b.label };
+      const was = i >= 0 ? old.splice(i, 1)[0] : null;
+      const out = { id: was ? was.id : uid(), time: b.time, classId: b.classId, label: b.label };
+      if (!b.classId) { out.kind = b.kind || guessKind(b.label); if (was?.notes) out.notes = was.notes; }
+      return out;
     });
   }
   for (const k of Object.keys(st.timetable)) if (Number(k) > nDays) delete st.timetable[k];
