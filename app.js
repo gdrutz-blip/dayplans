@@ -28,6 +28,7 @@ function migrate(s) {
   out.extraBlocks = { ...(s.extraBlocks || {}) };
   out.reminders = { ...(s.reminders || {}) };
   out.dayPlans = { ...(s.dayPlans || {}) };
+  out.dayMore = { ...(s.dayMore || {}) };
   return E.migrateKinds(out);
 }
 function loadLocal() {
@@ -64,6 +65,12 @@ const chip = cid => { const c = E.getClass(st, cid); return c ? `<span class="ch
 const niceName = t => String(t || '').replace(/_+/g, ' ').trim();
 const unitTitle = l => niceName(l?.unitId && st.units[l.unitId]?.title);
 const linksHtml = links => links?.length ? `<div class="links">${links.map(k => `<a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label || E.linkLabel(k.url))}</a>`).join('')}</div>` : '';
+// Notes text with its web addresses as tappable links (named Slides, Doc, … where we can tell).
+const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+/g, m => {
+  const trail = (m.match(/[.,;:!?)]+$/) || [''])[0], u = m.slice(0, m.length - trail.length);
+  const raw = u.replace(/&amp;/g, '&'), name = E.linkLabel(raw);
+  return `<a href="${u}" target="_blank" rel="noopener">🔗 ${esc(name && name !== raw ? name : raw)}</a>${trail}`;
+}).replace(/\n/g, '<br>');
 const shortDate = d => d && d > EARLIER ? E.fmtDate(d) : '';
 const waitText = id => { const l = st.lessons[id]; if (!l) return ''; const u = unitTitle(l);
   return `${u ? `${u}: ` : ''}“${l.title}” starts ${E.fmtDate(l.startOn)}`; };
@@ -540,6 +547,7 @@ function renderLessonSheet() {
     <label class="field">Title<input id="lTitle" ${ro} value="${esc(data.title)}" placeholder="${data.extra ? 'Review: ratios' : 'Lesson title'}"></label>
     <label class="field">Short note (what the plan shows)<input id="lNote" ${ro} value="${esc(data.note)}" placeholder="Warm-up, p. 42 #1–6"></label>
     <label class="field">Full instructions (optional, for supply)<textarea id="lDetails" ${ro}>${esc(data.details)}</textarea></label>
+    <label class="field">More notes and links (only shown when you tap in, and in the supply plan)<textarea id="lMore" rows="3">${esc(data.more || '')}</textarea></label>
     <div class="field">Files and links
       ${data.links.map((k, i) => `<div class="link-edit"><a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label)}</a>
         ${fromSheet ? '' : `<button class="btn sm danger" data-act="dLinkDel" data-i="${i}">Remove</button>`}</div>`).join('') || '<div class="small muted">None yet.</div>'}
@@ -567,6 +575,7 @@ function readDraftFields() {
   draft.data.note = $('#lNote').value.trim();
   draft.data.details = $('#lDetails').value.trim();
   draft.data.extra = $('#lExtra').checked;
+  draft.data.more = $('#lMore')?.value.trim() || '';
 }
 
 function importSheet(classId) {
@@ -694,6 +703,7 @@ function anchorSheet(id, classId) {
 }
 
 function blockMenu(blockId, date, lessonId) {
+  ui.moreEdit = null;
   const cur = E.blocksFor(st, date).find(b => b.id === blockId);
   if (!cur) return;
   if (cur.oneOff) return oneOffSheet(cur, date, lessonId);
@@ -702,7 +712,9 @@ function blockMenu(blockId, date, lessonId) {
   const l = st.lessons[lessonId];
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(base.time)}</h2>
     ${cur.classId && date >= today() ? planBox(cur, date, l) : l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
+    ${cur.classId ? moreBox(date, blockId, l?.id, date >= today()) : ''}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}` : ''}
+    ${cur.classId && date >= today() ? swapBox(cur, date) : ''}
     ${cur.classId && !E.dayPlanFor(st, date, blockId) && date >= today() ? moveBox(cur, date, lessonId) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
       <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
@@ -741,6 +753,35 @@ function savePlanType(f) {
   let msg = `${E.fmtDate(d.date)}: ${text}`;
   if (l && !typed) { const w = E.plan(st, today()).when[l.id]; msg += `. “${l.title}” moves to ${w ? E.fmtDate(w) : 'later'}`; }
   save(msg);
+}
+
+// ---------------- swapping two class periods for one day ----------------
+function swapBox(cur, date) {
+  const others = E.blocksFor(st, date).filter(b => b.classId && b.id !== cur.id && b.classId !== cur.classId);
+  if (!others.length) return '';
+  return `<div class="section-title">Swap times with another class on ${esc(E.fmtDate(date))}</div>
+    <div class="daypick">${others.map(b => `<button class="btn sm" data-act="swapWith" data-date="${date}" data-block="${cur.id}" data-with="${b.id}">${esc(b.time.split(/[–-]/)[0].trim())} ${esc(E.className(st, b.classId))}</button>`).join('')}</div>
+    <p class="small muted">Each class keeps its own lesson, notes and reminders. Only that day changes.</p>`;
+}
+
+// ---------------- more notes and links, shown only when you tap in ----------------
+function moreBox(date, blockId, lessonId, edit) {
+  const text = E.moreFor(st, date, blockId, lessonId);
+  const k = `${date}|${blockId}`, where = `data-date="${date}" data-block="${blockId}" data-lesson="${lessonId || ''}"`;
+  const editing = edit && ui.moreEdit === k;
+  if (!text && !edit) return '';
+  const hint = `Only shown here and in the supply plan. ${lessonId ? 'Stays with this lesson if it moves.' : `For ${E.fmtDate(date)} only.`}`;
+  return `<div data-more="${k}"><div class="section-title">More notes and links</div>
+    ${editing ? `<form data-form="moreSave" ${where}><textarea id="moreIn" class="input" rows="4" placeholder="Slides: paste the link&#10;Answer key in the blue folder">${esc(text)}</textarea>
+      <p class="small muted" style="margin:4px 0">${esc(hint)}</p>
+      <div class="actions"><button type="button" class="btn" data-act="moreCancel" ${where}>Cancel</button><button class="btn primary">Save</button></div></form>`
+    : text ? `<div class="more-view">${linkify(text)}</div>${edit ? `<button class="btn ghost sm rem-open" data-act="moreEdit" ${where}>✎ Edit notes and links</button>` : ''}`
+    : `<button class="btn ghost sm rem-open" data-act="moreEdit" ${where}>+ Add notes or links</button>`}</div>`;
+}
+function refreshMore(d, focus) {
+  const box = $('#sheetBody')?.querySelector(`[data-more="${d.date}|${d.block}"]`); if (!box) return;
+  box.outerHTML = moreBox(d.date, d.block, d.lesson, true);
+  if (focus) $('#moreIn')?.focus();
 }
 
 // ---------------- moving a lesson to another day ----------------
@@ -792,6 +833,7 @@ function oneOffSheet(cur, date, lessonId) {
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
     <p class="muted" style="margin-top:0">${esc(what)}, added for this day only.</p>
     ${cur.classId && date >= today() ? planBox(cur, date, l) : ''}
+    ${cur.classId ? moreBox(date, cur.id, l?.id, date >= today()) : ''}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, cur.id, { edit: date >= today(), open: true })}` : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
     <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}</button>
@@ -1117,7 +1159,7 @@ function renderSupply(snap) {
       const key = `s${di}-${bi}`; const open = allOpen ? !ui.open.has(key) : ui.open.has(key);
       const p = D.lessonParts(b.details);
       const links = (b.links || []).filter(k => E.safeUrl(k.url));
-      const more = p.steps || p.flow || p.goal || p.exit || p.note || p.other || p.key || links.length;
+      const more = p.steps || p.flow || p.goal || p.exit || p.note || p.other || p.key || links.length || b.more;
       html += `<div class="card"><div class="row"><span class="time">${esc(b.time)}</span><span class="chip" style="background:${esc(b.color || '#475467')}">${esc(b.cls)}</span></div>
         <div class="lesson-title">${esc(b.title)}</div>${b.unit ? `<div class="unit-name">${esc(b.unit)}</div>` : ''}
         ${b.note ? `<div class="note">${esc(b.note)}</div>` : ''}
@@ -1131,6 +1173,7 @@ function renderSupply(snap) {
           ${p.note ? `<div class="sp-row"><b>Note:</b> ${esc(p.note)}</div>` : ''}
           ${p.files ? `<div class="sp-row"><b>Files:</b> ${esc(p.files)}</div>` : ''}
           ${p.other ? `<div class="details">${detailsHtml(p.other)}</div>` : ''}
+          ${b.more ? `<div class="sp-row"><b>More notes</b><div class="more-view">${linkify(b.more)}</div></div>` : ''}
           ${linksHtml(links)}</div></div>`;
     });
   });
@@ -1168,6 +1211,15 @@ const A = {
   spShare: () => makeSupplyLink(D.supplySnapshot(st, supplyDates())).catch(e => toast('Could not make the link: ' + e.message)),
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
+  swapWith: d => {
+    const bl = E.blocksFor(st, d.date), a = bl.find(b => b.id === d.block), b = bl.find(b => b.id === d.with);
+    if (!a || !b || !E.swapBlocks(st, d.date, d.block, d.with)) return toast('Those two periods can’t be swapped.');
+    const start = x => x.time.split(/[–-]/)[0].trim();
+    closeSheet();
+    save(`${E.fmtDate(d.date)}: ${E.className(st, a.classId)} is now at ${start(b)} and ${E.className(st, b.classId)} at ${start(a)}. Swap them again to undo.`);
+  },
+  moreEdit: d => { ui.moreEdit = `${d.date}|${d.block}`; refreshMore(d, true); },
+  moreCancel: d => { ui.moreEdit = null; refreshMore(d); },
   remOpen: d => { ui.remOpen = `${d.date}|${d.block}`; render(); refreshRems(d.date, d.block, true); },
   remTick: d => { const r = E.toggleReminder(st, d.date, d.block, d.id); save(); refreshRems(d.date, d.block); if (r?.done) toast('Ticked off ✓'); },
   remDel: d => { E.removeReminder(st, d.date, d.block, d.id); save('Reminder deleted'); refreshRems(d.date, d.block); },
@@ -1280,6 +1332,7 @@ const A = {
     if (!draft.data.title) return toast('Give the lesson a title.');
     if (draft.id) {
       Object.assign(st.lessons[draft.id], { title: draft.data.title, note: draft.data.note, details: draft.data.details, links: draft.data.links, extra: draft.data.extra });
+      E.setMore(st, null, null, draft.id, draft.data.more);
     } else {
       const c = E.getClass(st, draft.classId);
       const near = draft.index != null ? st.lessons[c.order[draft.index]] : st.lessons[c.order[c.order.length - 1]];
@@ -1454,6 +1507,12 @@ document.addEventListener('click', e => {
   if (el.tagName === 'A') e.preventDefault();
   const fn = A[el.dataset.act];
   if (fn) fn({ ...el.dataset }, el, e);
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('form[data-form="moreSave"]'); if (!f) return;
+  e.preventDefault();
+  const d = { ...f.dataset }, t = E.setMore(st, d.date, d.block, d.lesson, $('#moreIn').value);
+  ui.moreEdit = null; save(t ? 'Saved' : 'Notes removed'); refreshMore(d);
 });
 document.addEventListener('submit', e => {
   const f = e.target.closest('form[data-form="planType"]'); if (!f) return;
