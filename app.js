@@ -11,9 +11,14 @@ const $ = sel => document.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let st = loadLocal();
-const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null };
+const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null, moreEdit: null };
 let syncState = 'local';
 let pushTimer = null, shareTimer = null;
+// Undo: the saved state before each change, newest last (Ctrl+Z / Cmd+Z, or Undo on the message).
+const undoStack = [];
+let lastSnap = null, lastKey = null;
+const keyOf = s => JSON.stringify({ ...s, updatedAt: 0 });
+function remember() { lastSnap = JSON.stringify(st); lastKey = keyOf(st); }
 
 // ---------------- storage ----------------
 function migrate(s) {
@@ -37,10 +42,23 @@ function loadLocal() {
 }
 function saveLocal() { localStorage.setItem(LS_KEY, JSON.stringify(st)); }
 function save(msg) {
+  const changed = lastKey !== null && keyOf(st) !== lastKey;
+  if (changed) { undoStack.push(lastSnap); if (undoStack.length > 40) undoStack.shift(); }
   st.updatedAt = Date.now();
-  saveLocal();
+  saveLocal(); remember();
   render();
-  if (msg) toast(msg);
+  if (msg) toast(msg, changed);
+  syncOut();
+}
+function undo() {
+  if (!undoStack.length) return toast('Nothing to undo');
+  st = migrate(JSON.parse(undoStack.pop()));
+  st.updatedAt = Date.now();
+  saveLocal(); remember();
+  closeSheet(); render(); toast('Undone');
+  syncOut();
+}
+function syncOut() {
   if (S.currentUser()) {
     clearTimeout(pushTimer); syncState = 'saving'; renderHeader();
     pushTimer = setTimeout(async () => {
@@ -53,9 +71,11 @@ function save(msg) {
     }
   }
 }
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, Math.max(2600, msg.length * 55));
+function toast(msg, canUndo = false) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>${canUndo ? '<button class="toast-undo" data-act="undo">Undo</button>' : ''}`;
+  t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, Math.max(canUndo ? 6000 : 2600, msg.length * 55));
 }
 
 // ---------------- small builders ----------------
@@ -305,7 +325,7 @@ function viewAhead() {
     <div class="chips"><button class="${ui.ahead === 'day' ? 'on' : ''}" data-act="aheadMode" data-m="day">By day</button>
     <button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button></div>`;
   if (ui.ahead === 'day') {
-    html += `<p class="small muted" style="margin:0 4px 8px">Hold <b>⠿</b> and drag a lesson to another day, or tap a lesson to move it. Tap <b>+ Add</b> for a class that's only on one day. Later lessons in that class move along.</p><div class="week">`;
+    html += `<p class="small muted" style="margin:0 4px 8px">Hold <b>⠿</b> and drag a lesson to another day, or onto another class the same day to swap their times. Tap a lesson to move or swap it. Tap <b>+ Add</b> for a class that's only on one day. Changed your mind? Tap <b>Undo</b> or press Ctrl+Z.</p><div class="week">`;
     for (const d of days) {
       const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
       html += `<section class="wday ${d === t ? 'is-today' : ''}" data-day="${d}">
@@ -719,8 +739,9 @@ function blockMenu(blockId, date, lessonId) {
     ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
       <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
     <div class="section-title">Change this block for ${esc(E.fmtDate(date))} only</div>
-    <select class="input" id="ovSel" data-chg="ovSel"><option value="@other">Other (assembly, trip, activity)</option><option value="@prep">Prep</option>
+    <select class="input" id="ovSel" data-chg="ovSel" data-block="${blockId}" data-date="${date}"><option value="@other">Other (assembly, trip, activity)</option><option value="@prep">Prep</option>
       <optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}" ${c.id === cur.classId ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup></select>
+    <label class="check" id="ovSwapBox" hidden><input type="checkbox" id="ovSwap" checked> <span></span></label>
     <div id="ovNoteBox" ${cur.classId ? 'hidden' : ''}>
       <label class="field">Name for this day (optional)<input id="ovName" placeholder="Assembly" value="${esc(st.dayNotes[date]?.[blockId]?.label || '')}"></label>
       <label class="field">Notes for this day (optional)<textarea id="ovNotes" rows="3" placeholder="Gym, 10:00. Bring the class at 9:55.">${esc(st.dayNotes[date]?.[blockId]?.notes || '')}</textarea></label></div>
@@ -756,6 +777,13 @@ function savePlanType(f) {
 }
 
 // ---------------- swapping two class periods for one day ----------------
+// The other class period that day a block would swap with if it became class v.
+function swapTarget(date, blockId, v) {
+  if (!v || v.startsWith('@')) return null;
+  const bl = E.blocksFor(st, date), cur = bl.find(b => b.id === blockId);
+  if (!cur?.classId || cur.classId === v) return null;
+  return bl.find(b => b.id !== blockId && b.classId === v) || null;
+}
 function swapBox(cur, date) {
   const others = E.blocksFor(st, date).filter(b => b.classId && b.id !== cur.id && b.classId !== cur.classId);
   if (!others.length) return '';
@@ -1211,12 +1239,13 @@ const A = {
   spShare: () => makeSupplyLink(D.supplySnapshot(st, supplyDates())).catch(e => toast('Could not make the link: ' + e.message)),
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
+  undo: () => undo(),
   swapWith: d => {
     const bl = E.blocksFor(st, d.date), a = bl.find(b => b.id === d.block), b = bl.find(b => b.id === d.with);
     if (!a || !b || !E.swapBlocks(st, d.date, d.block, d.with)) return toast('Those two periods can’t be swapped.');
     const start = x => x.time.split(/[–-]/)[0].trim();
     closeSheet();
-    save(`${E.fmtDate(d.date)}: ${E.className(st, a.classId)} is now at ${start(b)} and ${E.className(st, b.classId)} at ${start(a)}. Swap them again to undo.`);
+    save(`${E.fmtDate(d.date)}: ${E.className(st, a.classId)} is now at ${start(b)} and ${E.className(st, b.classId)} at ${start(a)}.`);
   },
   moreEdit: d => { ui.moreEdit = `${d.date}|${d.block}`; refreshMore(d, true); },
   moreCancel: d => { ui.moreEdit = null; refreshMore(d); },
@@ -1255,6 +1284,9 @@ const A = {
   },
   ovSave: d => {
     const v = $('#ovSel').value;
+    // Picking a class that already has a period that day swaps the two, so neither class is lost.
+    const other = swapTarget(d.date, d.block, v);
+    if (other && $('#ovSwap')?.checked !== false) return A.swapWith({ date: d.date, block: d.block, with: other.id });
     const base = (st.timetable[E.dayKey(st, d.date)] || []).find(b => b.id === d.block);
     // Picking what the timetable already has is the same as going back to it.
     const same = base && (base.classId ? v === base.classId : v === '@' + E.kindOf(base));
@@ -1436,7 +1468,13 @@ const CHG = {
   addLabel: (d, el) => { add.label = el.value; },
   addRep: () => { add.replaces = [...document.querySelectorAll('.adRep:checked')].map(x => x.value); addRefresh(); },
   addFree: (d, el) => { add.freeOn = el.checked; addRefresh(); },
-  ovSel: (d, el) => { const box = $('#ovNoteBox'); if (box) box.hidden = !el.value.startsWith('@'); },
+  ovSel: (d, el) => {
+    const box = $('#ovNoteBox'); if (box) box.hidden = !el.value.startsWith('@');
+    const sw = $('#ovSwapBox'); if (!sw) return;
+    const other = swapTarget(d.date, d.block, el.value);
+    sw.hidden = !other;
+    if (other) sw.querySelector('span').textContent = `Swap with ${E.className(st, other.classId)}'s ${other.time.split(/[–-]/)[0].trim()} period (so both classes still happen that day)`;
+  },
   cycleOn: (d, el) => {
     st.cycle.on = el.checked;
     if (el.checked && !st.cycle.anchorDate) { st.cycle.anchorDate = today(); st.cycle.anchorDay = 1; }
@@ -1537,6 +1575,12 @@ document.addEventListener('change', e => {
 // so the page still scrolls normally everywhere else.
 const drag = { endedAt: 0 };
 function dropDay(x, y) { return document.elementFromPoint(x, y)?.closest('.wday') || null; }
+// Another class's period on the same day under the finger: dropping there swaps the two periods.
+function dropSwap(x, y) {
+  const r = document.elementFromPoint(x, y)?.closest('.wrow.cls');
+  if (!r || r === drag.row || r.dataset.date !== drag.date || r.dataset.block === drag.block) return null;
+  return swapTarget(drag.date, drag.block, (E.blocksFor(st, drag.date).find(b => b.id === r.dataset.block) || {}).classId) ? r : null;
+}
 document.addEventListener('pointerdown', e => {
   const g = e.target.closest('.grip'); if (!g || e.button > 0) return;
   e.preventDefault();
@@ -1560,18 +1604,29 @@ document.addEventListener('pointermove', e => {
   if (!drag.on) return;
   drag.y = e.clientY; drag.moved = true;
   drag.ghost.style.left = (e.clientX - drag.dx) + 'px'; drag.ghost.style.top = (e.clientY - drag.dy) + 'px';
-  const day = dropDay(e.clientX, e.clientY);
-  if (day !== drag.over) { drag.over?.classList.remove('drop'); day?.classList.add('drop'); drag.over = day; }
+  const sw = dropSwap(e.clientX, e.clientY);
+  const day = sw || dropDay(e.clientX, e.clientY);
+  if (day !== drag.over) { drag.over?.classList.remove('drop', 'swap'); day?.classList.add(sw ? 'swap' : 'drop'); drag.over = day; }
 });
 function endDrag(e, cancel) {
   if (!drag.on) return;
   drag.on = false; drag.endedAt = drag.moved ? Date.now() : 0;
-  drag.ghost.remove(); drag.row.classList.remove('dragging'); drag.over?.classList.remove('drop');
+  drag.ghost.remove(); drag.row.classList.remove('dragging'); drag.over?.classList.remove('drop', 'swap');
+  const sw = cancel || !drag.moved ? null : dropSwap(e.clientX, e.clientY);
+  if (sw) return A.swapWith({ date: drag.date, block: drag.block, with: sw.dataset.block });
   const day = cancel ? null : dropDay(e.clientX, e.clientY);
   if (day && drag.moved && day.dataset.day !== drag.date) moveTo(drag.date, drag.block, drag.lesson, day.dataset.day);
 }
 document.addEventListener('pointerup', e => endDrag(e, false));
 document.addEventListener('pointercancel', e => endDrag(e, true));
+
+// Ctrl+Z / Cmd+Z undoes the last change, except while typing in a box (there it undoes the typing).
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (document.body.classList.contains('supply')) return;
+  e.preventDefault(); undo();
+});
 
 // ---------------- start ----------------
 async function start() {
@@ -1585,6 +1640,7 @@ async function start() {
     return;
   }
   $('#tabs').hidden = false;
+  remember();
   render();
   if (S.configured()) {
     syncState = 'signed-out'; renderHeader();
@@ -1593,9 +1649,9 @@ async function start() {
       syncState = 'syncing'; renderHeader();
       try {
         const remote = await S.pull();
-        if (remote && remote.updatedAt > st.updatedAt) { st = migrate(remote); saveLocal(); }
+        if (remote && remote.updatedAt > st.updatedAt) { st = migrate(remote); saveLocal(); remember(); undoStack.length = 0; }
         else if (!remote || st.updatedAt > remote.updatedAt) await S.push(st);
-        S.watch(r => { if (r.updatedAt > st.updatedAt) { st = migrate(r); saveLocal(); render(); toast('Updated from your other device'); } });
+        S.watch(r => { if (r.updatedAt > st.updatedAt) { st = migrate(r); saveLocal(); remember(); undoStack.length = 0; render(); toast('Updated from your other device'); } });
         syncState = 'synced';
       } catch (e) { console.error(e); syncState = 'error'; }
       render();
