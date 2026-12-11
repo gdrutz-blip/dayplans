@@ -81,6 +81,7 @@ export function supplyText(snap) {
     out.push('', '='.repeat(40), E.fmtDate(d.date, true).toUpperCase() + (d.cycle && d.dayKey ? ` (Day ${d.dayKey})` : ''), '='.repeat(40));
     if (d.note) out.push('Today: ' + d.note.trim());
     for (const b of d.blocks) {
+      if (b.kind === 'other' || b.kind === 'prep') { const K = b.kind === 'prep' ? 'Prep' : 'Other'; out.push('', `${b.time}  ${K}${b.label && b.label !== K ? `: ${b.label}` : ''}${b.notes ? ` (${b.notes.replace(/\n/g, ' ')})` : ''}`); continue; }
       if (b.kind !== 'class') { out.push('', `${b.time}  ${b.label}${b.notes ? `: ${b.notes.replace(/\n/g, ' ')}` : ''}`); continue; }
       out.push('', `${b.time}  ${b.cls}: ${b.title}`);
       if (b.unit) out.push(`   Unit: ${b.unit}`);

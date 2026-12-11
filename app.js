@@ -80,6 +80,13 @@ function toast(msg, canUndo = false) {
 
 // ---------------- small builders ----------------
 const today = () => E.todayISO();
+// Prep and Other blocks show like a class: a "Prep" or "Other" heading, then what's typed for it
+// (a meeting, Class Celebration) in bold. Breaks stay one quiet line.
+const kindChip = k => `<span class="chip chip-${k}">${E.KINDS[k]}</span>`;
+const otherChip = kindChip('other');
+const titled = k => k === 'prep' || k === 'other';
+const kindTitle = (k, name) => name && name !== E.KINDS[k] ? name : '';
+const otherTitle = name => kindTitle('other', name);
 const chip = cid => { const c = E.getClass(st, cid); return c ? `<span class="chip" style="background:${esc(c.color)}">${esc(c.subject)} ${esc(c.section)}</span>` : ''; };
 // Unit names often come from file names, so show underscores as spaces.
 const niceName = t => String(t || '').replace(/_+/g, ' ').trim();
@@ -225,6 +232,7 @@ function viewDaySheet(d) {
   const prep = D.prepFor(entries);
   if (prep.length) html += `<div class="ds-title">Get ready</div><ul class="ds-prep">${prep.map(p => `<li>☐ <b>${esc(p.cls)}</b> · ${esc(p.prep)}</li>`).join('')}</ul>`;
   html += `<div class="ds-title">The day</div><table class="ds-day">${entries.map(e => {
+    if (titled(e.kind)) return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td>${kindChip(e.kind)}${e.changed ? ' <span class="small muted">changed</span>' : ''}${kindTitle(e.kind, e.name) ? `<div><b>${esc(e.name)}</b></div>` : ''}${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
     if (e.kind !== 'class') return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td><b>${esc(e.name)}</b>${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
     const l = e.lesson;
     return `<tr><td class="time">${esc(e.time)}</td><td>${chip(e.classId)}${e.changed ? ' <span class="small muted">changed</span>' : ''}${e.result === 'done' ? ' ✅' : e.result === 'notdone' ? ' ↻' : ''}
@@ -254,6 +262,15 @@ function slotCard(e, date, past) {
   const edit = !past && date >= today();
   const btn = !edit ? '' : b.oneOff ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" aria-label="Options">⋯</button>`
     : `<button class="btn ghost sm" data-act="slotSheet" data-block="${b.id}" data-date="${date}">${weekly || daily ? '✎ Notes' : '+ Note'}</button>`;
+  if (titled(kind)) {
+    const title = kindTitle(kind, name), open = edit ? `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" data-block="${b.id}" data-date="${date}"` : '';
+    return `<div class="card block ${kind}-card">
+    <div class="row"><span class="time">${esc(b.time)}</span>${kindChip(kind)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
+    ${title ? `<div class="lesson-title" ${open}>${esc(title)}</div>` : edit ? `<button class="btn plan-type w100" ${open}>✎ ${kind === 'prep' ? 'Add a note (a meeting, marking)' : 'What is it? Name it (like Class Celebration)'}</button>` : ''}
+    ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}
+    ${daily ? `<div class="note">${weekly ? '<b>This day:</b> ' : ''}${esc(daily)}</div>` : ''}
+  </div>`;
+  }
   if (kind === 'break' && !weekly && !daily && !b.changed) return `<div class="break"><span class="time">${esc(b.time)}</span><span class="grow">${esc(name)}</span>${btn}</div>`;
   return `<div class="slot kind-${kind}">
     <div class="row"><span class="time">${esc(b.time)}</span><span class="slot-name">${esc(name)}</span>${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>${btn}</div>
@@ -358,6 +375,12 @@ function weekRow(e, d, t) {
   if (!e.classId) {
     const name = E.blockName(b, st.dayNotes[d]?.[b.id]);
     const act = past ? '' : `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" ${where}`;
+    const k = E.kindOf(b);
+    if (titled(k)) {
+      const title = kindTitle(k, name);
+      return `<div class="wrow cls ${k}-row" style="--c:var(--${k}c)" ${act}><span class="wtime">${time}</span>
+    <div class="grow"><div class="wcls">${E.KINDS[k]}<span class="muted">${tags}</span></div><div class="wtitle">${title ? `<b>${esc(title)}</b>` : `<span class="muted">${past ? '' : k === 'prep' ? 'Tap to add a note' : 'Tap to name it'}</span>`}</div></div></div>`;
+    }
     return `<div class="wrow slot kind-${E.kindOf(b)}" ${act}><span class="wtime">${time}</span><span class="grow">${esc(name)}<span class="small">${tags}</span></span></div>`;
   }
   const c = E.getClass(st, e.classId); const l = st.lessons[e.lessonId];
@@ -542,7 +565,7 @@ async function syncSheet({ quiet = false } = {}) {
 const sheet = () => $('#sheet');
 function openSheet(html) {
   $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal();
-  const pt = $('#ptIn'); if (pt) { pt.focus(); pt.select(); } // ready to type over
+  const pt = $('#ptIn') || $('#snName'); if (pt) { pt.focus(); pt.select(); } // ready to type over
 }
 function closeSheet() { if (sheet().open) sheet().close(); }
 sheet().addEventListener('click', e => { if (e.target === sheet()) closeSheet(); });
@@ -744,7 +767,7 @@ function blockMenu(blockId, date, lessonId) {
       <optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}" ${c.id === cur.classId ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup></select>
     <label class="check" id="ovSwapBox" hidden><input type="checkbox" id="ovSwap" checked> <span></span></label>
     <div id="ovNoteBox" ${cur.classId ? 'hidden' : ''}>
-      <label class="field">Name for this day (optional)<input id="ovName" placeholder="Assembly" value="${esc(st.dayNotes[date]?.[blockId]?.label || '')}"></label>
+      <label class="field">What is it? It shows as the title, like a lesson<input id="ovName" placeholder="Class Celebration" value="${esc(st.dayNotes[date]?.[blockId]?.label || '')}"></label>
       <label class="field">Notes for this day (optional)<textarea id="ovNotes" rows="3" placeholder="Gym, 10:00. Bring the class at 9:55.">${esc(st.dayNotes[date]?.[blockId]?.notes || '')}</textarea></label></div>
     <div class="actions"><button class="btn primary" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
     ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : `<button class="btn" data-act="closeSheet">Cancel</button>`}</div>`);
@@ -972,7 +995,9 @@ function slotSheet(blockId, date) {
   const kind = E.kindOf(cur), dn = st.dayNotes[date]?.[blockId] || {};
   const weeklyOk = !base.classId && E.kindOf(base) === kind; // a class turned into Other for one day has no weekly notes
   const dayShort = E.fmtDate(date);
-  const daily = `<label class="field">Name for ${esc(dayShort)} only (optional)<input id="snName" value="${esc(dn.label || '')}" placeholder="${kind === 'other' ? 'Assembly, Terry Fox Run…' : esc(E.blockName(cur))}"></label>
+  const nameLab = kind === 'other' ? `What is it on ${esc(dayShort)}? It shows as the title, like a lesson`
+    : kind === 'prep' ? `What's on in this Prep on ${esc(dayShort)}? It shows as the title, like a lesson` : `Name for ${esc(dayShort)} only (optional)`;
+  const daily = `<label class="field">${nameLab}<input id="snName" enterkeyhint="done" value="${esc(dn.label || '')}" placeholder="${kind === 'other' ? 'Class Celebration, Assembly, Terry Fox Run' : kind === 'prep' ? 'Meeting with Sahana, IEP meeting, marking' : esc(E.blockName(cur))}"></label>
     <label class="field">Notes for ${esc(dayShort)} only<textarea id="snDaily" rows="3" placeholder="${kind === 'other' ? 'Gym at 10:00. Bring the class at 9:55.' : 'Call the bus company.'}">${esc(dn.notes || '')}</textarea></label>`;
   const weekly = weeklyOk ? `<label class="field">Notes for every ${esc(E.dayName(st, E.dayKey(st, date)))}<textarea id="snWeekly" rows="3" placeholder="${kind === 'prep' ? 'Photocopying, marking, email parents.' : 'Room, who to see, what to bring.'}">${esc(base.notes || '')}</textarea></label>` : '';
   const kindChoices = `<select class="input" id="ovSel">
@@ -981,9 +1006,9 @@ function slotSheet(blockId, date) {
       <optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}">${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup></select>`;
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
     <p class="muted" style="margin-top:0">${esc(E.blockName(cur, dn))}${cur.changed ? ' (changed for this day)' : ''}</p>
-    ${kind === 'prep' ? weekly + daily : daily + weekly}
-    <div class="actions"><button class="btn primary" data-act="slotSave" data-block="${blockId}" data-date="${date}">Save notes</button>
-      <button class="btn" data-act="closeSheet">Cancel</button></div>
+    <form data-form="slotQuick" data-block="${blockId}" data-date="${date}">${daily + weekly}
+    <div class="actions"><button class="btn primary">Save</button>
+      <button type="button" class="btn" data-act="closeSheet">Cancel</button></div></form>
     <div class="section-title">Change this block for ${esc(dayShort)} only</div>
     ${kindChoices}
     <div class="actions"><button class="btn" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
@@ -1190,7 +1215,11 @@ function renderSupply(snap) {
     d.blocks.forEach((b, bi) => {
       if (!b.cls && (b.label || b.kind)) { // Prep, Other or Break
         const kind = b.kind || 'break';
-        html += b.notes || kind === 'other'
+        if (titled(kind)) {
+          html += `<div class="card ${kind}-card"><div class="row"><span class="time">${esc(b.time)}</span>${kindChip(kind)}</div>${kindTitle(kind, b.label) ? `<div class="lesson-title">${esc(b.label)}</div>` : ''}${b.notes ? `<div class="note">${esc(b.notes)}</div>` : ''}</div>`;
+          return;
+        }
+        html += b.notes
           ? `<div class="slot kind-${esc(kind)}"><div class="row"><span class="time">${esc(b.time)}</span><span class="slot-name">${esc(b.label)}</span></div>${b.notes ? `<div class="note">${esc(b.notes)}</div>` : ''}</div>`
           : `<div class="break"><span class="time">${esc(b.time)}</span><span>${esc(b.label)}</span></div>`;
         return;
@@ -1325,7 +1354,7 @@ const A = {
     const base = (st.timetable[E.dayKey(st, d.date)] || []).find(b => b.id === d.block);
     if (base && !base.classId && $('#snWeekly')) { const v = $('#snWeekly').value.trim(); if (v) base.notes = v; else delete base.notes; }
     setDayNote(d.date, d.block, $('#snName')?.value, $('#snDaily').value);
-    closeSheet(); save('Notes saved');
+    closeSheet(); save('Saved');
   },
   ovClear: d => {
     if (st.overrides[d.date]) { delete st.overrides[d.date][d.block]; if (!Object.keys(st.overrides[d.date]).length) delete st.overrides[d.date]; }
@@ -1575,6 +1604,8 @@ document.addEventListener('submit', e => {
   ui.moreEdit = null; save(t ? 'Saved' : 'Notes removed'); refreshMore(d);
 });
 document.addEventListener('submit', e => {
+  const q = e.target.closest('form[data-form="slotQuick"]');
+  if (q) { e.preventDefault(); return A.slotSave(q.dataset); }
   const f = e.target.closest('form[data-form="planType"]'); if (!f) return;
   e.preventDefault(); savePlanType(f);
 });

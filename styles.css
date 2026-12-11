@@ -1,7 +1,7 @@
 [hidden] { display: none !important; }
 :root {
   --bg: #f5f6f8; --card: #fff; --ink: #1d2330; --muted: #667085; --line: #e3e6eb;
-  --brand: #1f4e79; --ok: #1a7f4b; --okbg: #e3f4ea; --warn: #b54708; --warnbg: #fef0e1;
+  --brand: #1f4e79; --ok: #1a7f4b; --okbg: #e3f4ea; --warn: #b54708; --otherc: #b54708; --prepc: #4a6fa5; --warnbg: #fef0e1;
   --bad: #b42318; --badbg: #fde7e7; --radius: 14px;
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
@@ -38,6 +38,11 @@ nav#tabs button.on { color: var(--brand); font-weight: 600; }
 .grow { flex: 1; min-width: 0; }
 .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
   color: #fff; white-space: nowrap; }
+.chip.chip-other { background: var(--otherc); }
+.chip.chip-prep { background: var(--prepc); }
+.other-card { border-left: 5px solid var(--otherc); }
+.prep-card { border-left: 5px solid var(--prepc); }
+.other-card .lesson-title[data-act], .prep-card .lesson-title[data-act] { cursor: pointer; }
 .time { font-size: 13px; color: var(--muted); min-width: 44px; }
 .lesson-title { font-weight: 600; margin: 4px 0 2px; }
 .unit-name { font-size: 12px; color: var(--muted); }
