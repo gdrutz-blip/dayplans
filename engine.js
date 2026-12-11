@@ -36,6 +36,7 @@ export function defaultState() {
     dayPlans: {}, // date -> {blockId: text} : what a class period does that day instead of a lesson ("Review cards")
     dayMore: {}, // date -> {blockId: text} : more notes and links for a typed or free period that day
     dayTop: {}, // date -> {note, before, after} : a note for the whole day, and before / after school for that day
+    dutyDay: {}, // date -> blockId -> {off, note} (duty swapped or cancelled that day) or {duty} (a duty that day only)
     weekTop: {}, // weekday 1-5 -> {before, after} : before / after school every week on that weekday
     reminders: {}, // date -> {blockId: [{id,text,done}]} : private reminders for one class on one day. Never in supply plans.
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
@@ -113,6 +114,12 @@ export function blocksFor(st, date) {
     const kind = v === '@prep' ? 'prep' : v === '@other' ? 'other' : b.classId ? 'other' : kindOf(b);
     if (!b.classId && kindOf(b) === kind) return { ...b, changed: true };
     return { ...b, classId: null, kind, label: '', notes: '', duty: '', changed: true }; // a duty goes with the usual block
+  }).map(b => {
+    // Duty for this day only: { off: true, note } when it's cancelled or swapped away, { duty } when he takes one that day.
+    const x = st.dutyDay?.[date]?.[b.id];
+    if (!x || b.classId) return b;
+    if (x.off) return b.duty ? { ...b, duty: '', dutyOff: b.duty, dutyNote: x.note || '' } : b;
+    return x.duty ? { ...b, duty: x.duty, dutyOneDay: true } : b;
   });
   // Blocks added for this day only go in by their start time.
   for (const x of st.extraBlocks?.[date] || []) {

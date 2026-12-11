@@ -36,6 +36,7 @@ function migrate(s) {
   out.dayMore = { ...(s.dayMore || {}) };
   out.dayTop = { ...(s.dayTop || {}) };
   out.weekTop = { ...(s.weekTop || {}) };
+  out.dutyDay = { ...(s.dutyDay || {}) };
   return E.migrateKinds(out);
 }
 function loadLocal() {
@@ -119,6 +120,8 @@ function saveDayExtras(f) {
 // (a meeting, Class Celebration) in bold. Breaks stay one quiet line.
 const kindChip = k => `<span class="chip chip-${k}">${E.KINDS[k]}</span>`;
 const dutyChip = '<span class="chip chip-duty">Duty</span>';
+// A duty that's off this day (swapped or cancelled): struck through, so he sees it isn't his today.
+const dutyOffLine = b => `<span class="duty-off"><s>${esc(b.dutyOff)}</s> off this day${b.dutyNote ? `: ${esc(b.dutyNote)}` : ''}</span>`;
 const otherChip = kindChip('other');
 const titled = k => k === 'prep' || k === 'other';
 const kindTitle = (k, name) => name && name !== E.KINDS[k] ? name : '';
@@ -276,6 +279,7 @@ function viewDaySheet(d) {
   if (dx.note) html += `<div class="ds-soon">📌 <b>${esc(dx.note)}</b></div>`;
   const xRow = (h, v) => `<tr class="ds-extra"><td class="time"></td><td><span class="chip chip-extra">${h}</span><div><b>${esc(v)}</b></div></td></tr>`;
   html += `<div class="ds-title">The day</div><table class="ds-day">${dx.before ? xRow('Before school', dx.before) : ''}${entries.map(e => {
+    if (e.dutyOff) return `<tr><td class="time">${esc(e.time)}</td><td>${esc(e.name)} <span class="small">${dutyOffLine(e)}</span></td></tr>`;
     if (e.duty) return `<tr class="ds-duty"><td class="time">${esc(e.time)}</td><td>${dutyChip} <span class="small muted">${esc(e.name)}</span><div><b>${esc(e.duty)}</b></div>${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
     if (titled(e.kind)) return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td>${kindChip(e.kind)}${e.changed ? ' <span class="small muted">changed</span>' : ''}${kindTitle(e.kind, e.name) ? `<div><b>${esc(e.name)}</b></div>` : ''}${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
     if (e.kind !== 'class') return `<tr class="ds-${e.kind}"><td class="time">${esc(e.time)}</td><td><b>${esc(e.name)}</b>${e.notes.length ? `<div class="small">${esc(e.notes.join(' · '))}</div>` : ''}</td></tr>`;
@@ -307,11 +311,16 @@ function slotCard(e, date, past) {
   const edit = !past && date >= today();
   const btn = !edit ? '' : b.oneOff ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" aria-label="Options">⋯</button>`
     : `<button class="btn ghost sm" data-act="slotSheet" data-block="${b.id}" data-date="${date}">${weekly || daily ? '✎ Notes' : '+ Note'}</button>`;
+  if (b.dutyOff) {
+    const open = edit ? `data-act="slotSheet" data-block="${b.id}" data-date="${date}"` : '';
+    return `<div class="card block duty-card is-off"><div class="row"><span class="time">${esc(b.time)}</span>${dutyChip}<span class="small muted">${esc(name)}</span><span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
+    <div class="lesson-title" ${open}>${dutyOffLine(b)}</div></div>`;
+  }
   if (b.duty) { // a duty here every week (yard duty at recess): shows like a period, so it isn't missed
     const open = edit ? `data-act="slotSheet" data-block="${b.id}" data-date="${date}"` : '';
     return `<div class="card block duty-card">
     <div class="row"><span class="time">${esc(b.time)}</span>${dutyChip}<span class="small muted">${esc(name)}</span><span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
-    <div class="lesson-title" ${open}>${esc(b.duty)}</div>
+    <div class="lesson-title" ${open}>${esc(b.duty)}${b.dutyOneDay ? ' <span class="small muted">(this day only)</span>' : ''}</div>
     ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}${daily ? `<div class="note">${esc(daily)}</div>` : ''}</div>`;
   }
   if (titled(kind)) {
@@ -439,8 +448,10 @@ function weekRow(e, d, t) {
     const name = E.blockName(b, st.dayNotes[d]?.[b.id]);
     const act = past ? '' : `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" ${where}`;
     const k = E.kindOf(b);
+    if (b.dutyOff) return `<div class="wrow cls duty-row is-off" style="--c:var(--dutyc)" ${act}><span class="wtime">${time}</span>
+    <div class="grow"><div class="wcls">Duty <span class="muted">· ${esc(name)}</span></div><div class="wtitle">${dutyOffLine(b)}</div></div></div>`;
     if (b.duty) return `<div class="wrow cls duty-row" style="--c:var(--dutyc)" ${act}><span class="wtime">${time}</span>
-    <div class="grow"><div class="wcls">Duty <span class="muted">· ${esc(name)}${tags}</span></div><div class="wtitle"><b>${esc(b.duty)}</b></div></div></div>`;
+    <div class="grow"><div class="wcls">Duty <span class="muted">· ${esc(name)}${b.dutyOneDay ? ' · this day only' : ''}${tags}</span></div><div class="wtitle"><b>${esc(b.duty)}</b></div></div></div>`;
     if (titled(k)) {
       const title = kindTitle(k, name);
       return `<div class="wrow cls ${k}-row" style="--c:var(--${k}c)" ${act}><span class="wtime">${time}</span>
@@ -1066,8 +1077,12 @@ function slotSheet(blockId, date) {
     <label class="field">Notes for ${esc(dayShort)} only<textarea id="snDaily" rows="3" placeholder="${kind === 'other' ? 'Gym at 10:00. Bring the class at 9:55.' : 'Call the bus company.'}">${esc(dn.notes || '')}</textarea></label>`;
   const weekly = weeklyOk ? `<label class="field">Notes for every ${esc(E.dayName(st, E.dayKey(st, date)))}<textarea id="snWeekly" rows="3" placeholder="${kind === 'prep' ? 'Photocopying, marking, email parents.' : 'Room, who to see, what to bring.'}">${esc(base.notes || '')}</textarea></label>` : '';
   const every = E.dayName(st, E.dayKey(st, date));
+  const dd = st.dutyDay?.[date]?.[blockId] || {};
   const duty = `<label class="field">Duty every ${esc(every)} (optional)<input id="snDuty" value="${esc(base.duty || '')}" placeholder="Yard duty, Hall duty" enterkeyhint="done"></label>
-    <p class="small muted" style="margin:-4px 0 10px">Shows as Duty on every ${esc(every)}, and in supply plans so the supply teacher covers it.</p>`;
+    <p class="small muted" style="margin:-4px 0 10px">Shows as Duty on every ${esc(every)}, and in supply plans so the supply teacher covers it.</p>
+    ${base.duty ? `<label class="check"><input type="checkbox" id="snDutyOff" ${dd.off ? 'checked' : ''}> No duty on ${esc(dayShort)} (swapped or cancelled)</label>
+    <label class="field">Note (optional)<input id="snDutyNote" value="${esc(dd.note || '')}" placeholder="Swapped with Ms. Kirkby" enterkeyhint="done"></label>`
+    : `<label class="field">Duty on ${esc(dayShort)} only (a swap)<input id="snDutyDay" value="${esc(dd.duty || '')}" placeholder="Yard duty" enterkeyhint="done"></label>`}`;
   const kindChoices = `<select class="input" id="ovSel">
       <option value="@prep" ${kind === 'prep' ? 'selected' : ''}>Prep</option><option value="@other" ${kind === 'other' ? 'selected' : ''}>Other (assembly, trip, activity)</option>
       ${E.kindOf(base) === 'break' ? `<option value="@break" ${kind === 'break' ? 'selected' : ''}>Break</option>` : ''}
@@ -1429,6 +1444,14 @@ const A = {
     const base = (st.timetable[E.dayKey(st, d.date)] || []).find(b => b.id === d.block);
     if (base && !base.classId && $('#snWeekly')) { const v = $('#snWeekly').value.trim(); if (v) base.notes = v; else delete base.notes; }
     if (base && !base.classId && $('#snDuty')) { const v = $('#snDuty').value.trim(); if (v) base.duty = v; else delete base.duty; }
+    if (base && !base.classId && ($('#snDutyOff') || $('#snDutyDay'))) {
+      const day = st.dutyDay[d.date] || {};
+      const off = $('#snDutyOff')?.checked && base.duty, one = $('#snDutyDay')?.value.trim();
+      if (off) day[d.block] = { off: true, ...($('#snDutyNote').value.trim() ? { note: $('#snDutyNote').value.trim() } : {}) };
+      else if (one && !base.duty) day[d.block] = { duty: one };
+      else delete day[d.block];
+      if (Object.keys(day).length) st.dutyDay[d.date] = day; else delete st.dutyDay[d.date];
+    }
     setDayNote(d.date, d.block, $('#snName')?.value, $('#snDaily').value);
     closeSheet(); save('Saved');
   },

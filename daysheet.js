@@ -34,7 +34,7 @@ export function dayEntries(st, date, pl) {
     const dn = st.dayNotes?.[date]?.[b.id];
     if (!e.classId) {
       const kind = E.kindOf(b);
-      return { time: b.time, kind, name: E.blockName(b, dn), notes: [b.notes, dn?.notes].filter(Boolean), changed: !!(b.changed || b.oneOff), ...(b.duty ? { duty: b.duty } : {}) };
+      return { time: b.time, kind, name: E.blockName(b, dn), notes: [b.notes, dn?.notes].filter(Boolean), changed: !!(b.changed || b.oneOff), ...(b.duty ? { duty: b.duty } : {}), ...(b.dutyOff ? { dutyOff: b.dutyOff, dutyNote: b.dutyNote } : {}) };
     }
     const c = E.getClass(st, e.classId);
     const l = st.lessons[e.lessonId];
