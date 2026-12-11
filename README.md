@@ -21,6 +21,18 @@ Everything is plain files (no build step). It never connects to a board Google a
 
 In the app: **Setup → Backup → Restore backup**, and choose `day-plans-starter.json`. That loads your Day 1–5 timetable, PA days and breaks, and the math units, starting at Simple interest Day 2.
 
+### Import a timetable
+
+**Setup → Timetable → Import timetable**. Either tap **Use my 2026–27 timetable**, or copy your timetable table out of Word or Google Docs and paste it in (a .txt or .csv file works too).
+
+- Columns are Day 1, Day 2… (or Mon–Fri). The first column is the period and its time, like `Period 1 9:00 - 9:40am`.
+- A cell names the subject and the class (`Science 8A`), or a teacher's name (`Science Drutz`): pick which class each name means.
+- Cells that aren't a class (Prep, Lit Support) show as labels. Rows called Recess or Lunch become breaks.
+- A blank cell joins the period above it, like a merged cell, so a 60-minute math block stays one lesson.
+- Leave **Add the YRDSB 2026–27 elementary calendar** ticked to add the PA days, holidays and breaks, then check that the day number shown for today (or the next school day) is right. The cycle counts on from there and skips every no-school day.
+
+Importing again replaces the blocks, keeps your lessons and ticks, and doesn't add the calendar twice.
+
 ## 3. Keep lesson plans live in a Google Sheet (personal account)
 
 1. In your **personal** Google Drive, upload `Lesson Plans (starter Sheet).xlsx`, open it, and choose **File → Save as Google Sheets**.

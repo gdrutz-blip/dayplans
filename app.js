@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import * as S from './sync.js';
 import { fetchSheet } from './sheets.js';
+import * as T from './timetable.js';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -111,7 +112,7 @@ function viewToday() {
   let html = '';
   if (!hasTimetable || !hasLessons) {
     html += `<div class="card"><h2>Welcome 👋</h2><p>Two quick steps and this page fills itself every day:</p>
-      <ol><li>${hasTimetable ? '✅ ' : ''}Enter your timetable in <a href="#" data-act="tab" data-tab="setup">Setup</a>.</li>
+      <ol><li>${hasTimetable ? '✅ ' : ''}Enter your timetable in <a href="#" data-act="tab" data-tab="setup">Setup</a>, or tap <a href="#" data-act="ttImport">Import timetable</a>.</li>
       <li>${hasLessons ? '✅ ' : ''}Import a unit for each class in <a href="#" data-act="tab" data-tab="plans">Plans</a> (paste your lesson list, links included).</li></ol></div>`;
   }
   const closed = E.noSchoolLabel(st, d);
@@ -238,7 +239,7 @@ function viewSetup() {
     <div class="chips">${Array.from({ length: nDays }, (_, i) => i + 1).map(d => `<button class="${d === wd ? 'on' : ''}" data-act="setupDay" data-d="${d}">${esc(E.dayName(st, d))}</button>`).join('')}</div>
     <div class="card">${blocks.length ? '' : '<p class="muted">No blocks yet. Add each period in order, including recess and lunch if you like.</p>'}
     ${blocks.map((b, i) => `<div class="row" style="margin-bottom:8px">
-      <input class="input" style="width:92px" value="${esc(b.time)}" placeholder="8:50" data-chg="blockTime" data-i="${i}">
+      <input class="input" style="width:112px" value="${esc(b.time)}" placeholder="8:50" data-chg="blockTime" data-i="${i}">
       <div class="grow">
         <select class="input" data-chg="blockCls" data-i="${i}">${classOpts(b.classId)}</select>
         ${b.classId ? '' : `<input class="input" value="${esc(b.label)}" placeholder="Recess, Lunch, Prep…" data-chg="blockLabel" data-i="${i}">`}
@@ -246,6 +247,7 @@ function viewSetup() {
       <button class="btn sm" data-act="blockUp" data-i="${i}" aria-label="Move up">↑</button>
       <button class="btn sm danger" data-act="blockDel" data-i="${i}" aria-label="Remove">✕</button></div>`).join('')}
     <div class="row wrap"><button class="btn" data-act="blockAdd">+ Add block</button>
+    <button class="btn" data-act="ttImport">Import timetable</button>
     ${blocks.length ? `<button class="btn" data-act="copyDay">Copy ${esc(E.dayName(st, wd))} to…</button>` : ''}</div></div>
 
     <div class="section-title">Live lesson plans from Google Sheets</div>
@@ -510,6 +512,96 @@ function copyDaySheet() {
     <div class="actions"><button class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="doCopyDay">Copy</button></div>`);
 }
 
+// ---------------- timetable import ----------------
+const tt = { parsed: null, names: {} };
+function timetableSheet() {
+  const t = today();
+  openSheet(`<h2>Import timetable</h2>
+    <p class="small muted">Copy your timetable table out of Word or Google Docs and paste it here, or choose the file.
+    Columns are Day 1, Day 2… (or Mon–Fri). Blank cells join the period above, like merged cells.</p>
+    <button class="btn sm" data-act="ttMine">Use my 2026–27 timetable</button>
+    <label class="field">Timetable<textarea id="ttText" rows="7" placeholder="| | Day 1 | Day 2 | …&#10;| Period 1 9:00 - 9:40am | Science 8A | Science 8B | …"></textarea></label>
+    <label class="btn sm">Or choose a file (.txt, .csv)<input type="file" accept=".txt,.csv,.tsv,.md" hidden id="ttFile"></label>
+    <div id="ttNames"></div>
+    <label class="check"><input type="checkbox" id="ttCal" checked> Add the ${esc(T.YRDSB_ELEM_2026_27.name)} (PA days, holidays and breaks)</label>
+    <div id="ttDay" class="row wrap"></div>
+    <div id="ttPreview" class="small" style="margin:8px 0"></div>
+    <p class="small muted">This replaces the blocks on each day of your timetable. Your lessons and ticks stay.</p>
+    <div class="actions"><button class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="ttApply">Use this timetable</button></div>`);
+  const ta = $('#ttText');
+  ta.addEventListener('paste', onTimetablePaste);
+  ta.addEventListener('input', ttPreview);
+  $('#ttCal').addEventListener('change', ttPreview);
+  $('#ttFile').addEventListener('change', async ev => { const f = ev.target.files[0]; if (!f) return; ta.value = await f.text(); ttPreview(); });
+  tt.parsed = null; tt.names = {}; tt.dayTouched = false;
+  ttPreview();
+}
+// The no-school days the import would use, and the next school day with its cycle day.
+function ttDates() {
+  const cal = $('#ttCal')?.checked ? T.YRDSB_ELEM_2026_27 : null;
+  const ns = cal ? T.mergedNoSchool(st.noSchool, cal.noSchool) : st.noSchool;
+  const when = T.nextSchoolDay(today(), ns);
+  const n = tt.parsed?.nDays || 5;
+  const guess = cal && when >= cal.firstDay ? T.cycleDayFrom(cal.firstDay, when, ns, n) : (st.cycle.on ? E.dayKey(st, when) : null);
+  return { ns, when, guess: guess || 1 };
+}
+function ttPreview() {
+  const text = $('#ttText').value;
+  const p = tt.parsed = text.trim() ? T.parseTimetable(text) : null;
+  const guessNames = p ? T.namesToMap(st, p) : {};
+  for (const k of Object.keys(guessNames)) if (!(k in tt.names)) tt.names[k] = guessNames[k];
+  const secs = [...new Set(st.classes.map(c => c.section))];
+  $('#ttNames').innerHTML = Object.keys(guessNames).length ? `<p class="small muted">Names in the cells, and which class each one means:</p>` +
+    Object.keys(guessNames).map(n => `<div class="row" style="margin-bottom:6px"><span class="grow">${esc(n.replace(/\b\w/g, c => c.toUpperCase()))}</span>
+      <select class="input" style="width:auto" data-name="${esc(n)}">${secs.map(s => `<option ${s === tt.names[n] ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>`).join('') : '';
+  $('#ttNames').querySelectorAll('select').forEach(sel => sel.addEventListener('change', () => { tt.names[sel.dataset.name] = sel.value; ttPreview(); }));
+  const { when, guess } = ttDates();
+  const n = p?.nDays || 5;
+  const cur = Number($('#ttDaySel')?.value) || null;
+  $('#ttDay').innerHTML = n > 1 ? `<span>${when === today() ? 'Today' : esc(E.fmtDate(when))} is</span>
+    <select class="input" style="width:auto" id="ttDaySel">${Array.from({ length: n }, (_, i) => i + 1).map(k => `<option value="${k}" ${k === (cur && tt.dayTouched ? cur : guess) ? 'selected' : ''}>Day ${k}</option>`).join('')}</select>` : '';
+  $('#ttDaySel')?.addEventListener('change', () => { tt.dayTouched = true; });
+  if (!p) { $('#ttPreview').innerHTML = ''; return; }
+  const { days, problems } = T.toBlocks(st, p, tt.names);
+  const all = [...p.problems, ...problems.map(c => `No class for “${c}”. It will show as a label.`)];
+  $('#ttPreview').innerHTML = (all.length ? `<div class="banner warn">${all.map(esc).join('<br>')}</div>` : '') +
+    Array.from({ length: p.nDays }, (_, i) => i + 1).map(d => `<b>Day ${d}</b><table class="mini">${(days[d] || []).map(b =>
+      `<tr><td class="time" style="width:90px">${esc(b.time)}</td><td>${b.classId ? chip(b.classId) : `<span class="muted">${esc(b.label)}</span>`}</td></tr>`).join('')}</table>`).join('');
+}
+function applyImportedTimetable() {
+  const p = tt.parsed;
+  if (!p || p.problems.length) return toast(p ? p.problems[0] : 'Paste your timetable first.');
+  const { days } = T.toBlocks(st, p, tt.names);
+  const cal = $('#ttCal').checked ? T.YRDSB_ELEM_2026_27 : null;
+  const { when } = ttDates();
+  const day = Number($('#ttDaySel')?.value) || 1;
+  T.applyTimetable(st, days, { nDays: p.nDays, noSchool: cal ? cal.noSchool : null, anchorDate: p.nDays > 1 ? when : null, anchorDay: day });
+  ui.setupDay = 1; closeSheet();
+  save(`Timetable loaded. ${when === today() ? 'Today' : E.fmtDate(when)} is Day ${day}.`);
+}
+// Copied tables keep merged cells as rowspan: write them out as tab rows with the merged cells blank.
+function onTimetablePaste(ev) {
+  const html = ev.clipboardData?.getData('text/html');
+  if (!html || !/<table/i.test(html)) return;
+  ev.preventDefault();
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const grid = []; const cellText = el => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').replace(/\t/g, ' ').trim();
+  doc.querySelectorAll('tr').forEach((tr, r) => {
+    grid[r] = grid[r] || []; let c = 0;
+    for (const td of tr.children) {
+      while (grid[r][c] !== undefined) c++;
+      const rs = Number(td.getAttribute('rowspan')) || 1, cs = Number(td.getAttribute('colspan')) || 1;
+      for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) {
+        grid[r + i] = grid[r + i] || [];
+        grid[r + i][c + j] = i === 0 && j === 0 ? cellText(td) : '';
+      }
+      c += cs;
+    }
+  });
+  const text = grid.map(row => Array.from(row, x => x ?? '').join('\t')).filter(l => l.replace(/\t/g, '').trim()).join('\n');
+  const ta = ev.target; ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end'); ttPreview();
+}
+
 // ---------------- supply ----------------
 function supplySnapshot() {
   const t = today(); const pl = E.plan(st, t);
@@ -604,6 +696,9 @@ const A = {
   pickCls: d => { ui.cls = d.cls; render(); },
   showDone: () => { ui.showDone = !ui.showDone; render(); },
   import: d => importSheet(d.cls || ui.cls),
+  ttImport: () => timetableSheet(),
+  ttMine: () => { $('#ttText').value = T.MY_TIMETABLE_2026_27; ttPreview(); },
+  ttApply: () => applyImportedTimetable(),
   doImport: () => {
     const ls = E.parseLessonText($('#iText').value);
     const targets = [...document.querySelectorAll('.iCls:checked')].map(x => x.value);
