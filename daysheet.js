@@ -43,7 +43,8 @@ export function dayEntries(st, date, pl) {
       time: b.time, blockId: b.id, kind: 'class', classId: e.classId, cls: c ? `${c.subject} ${c.section}` : '', color: c?.color, changed: !!(b.changed || b.oneOff),
       result: e.result,
       lesson: l ? { id: l.id, title: l.title, unit: (l.unitId && st.units[l.unitId]?.title) || '', note: l.note || '', details: l.details || '', links: l.links || [], parts: lessonParts(l.details) } : null,
-      empty: l ? '' : wait ? `${wait.title} starts ${E.fmtDate(wait.startOn)}` : 'No lesson planned',
+      typed: e.typed || '',
+      empty: l ? '' : e.typed ? e.typed : wait ? `${wait.title} starts ${E.fmtDate(wait.startOn)}` : 'No lesson planned',
     };
   });
 }
