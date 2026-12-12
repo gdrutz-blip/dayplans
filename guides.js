@@ -4,7 +4,7 @@
 //  - a unit guide with a lesson table: a "Lesson" column, then rows "Lesson 1 Cell Theory (B2.1) | files | … | flow | …"
 // No DOM and no network, so it runs anywhere (and is tested in Node).
 
-import { safeUrl, linkLabel } from './engine.js?v=18';
+import { safeUrl, linkLabel } from './engine.js?v=19';
 
 // ---------- .docx -> text ----------
 // A .docx is a zip. Read word/document.xml (and its links) with the browser's own deflate support.
