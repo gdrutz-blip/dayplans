@@ -1,6 +1,6 @@
 // Read lessons live from a Google Sheet in your personal Google account.
 // The Sheet must be shared as "Anyone with the link can view". Nothing is ever written to it.
-import { parseCSV } from './engine.js?v=18';
+import { parseCSV } from './engine.js?v=19';
 
 export function sheetId(link) {
   const m = /\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/.exec(link || '');

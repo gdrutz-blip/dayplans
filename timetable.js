@@ -1,7 +1,7 @@
 // Timetable import: turn a pasted timetable grid (from Word, Google Docs, a .txt or .csv file)
 // into Day 1-N blocks, and the school-year calendar that keeps the day cycle on real dates.
 // Pure logic: no DOM, no network.
-import { norm, uid, addDays, weekday, parseCSV, guessKind } from './engine.js?v=18';
+import { norm, uid, addDays, weekday, parseCSV, guessKind } from './engine.js?v=19';
 
 // ---------- built-in data ----------
 

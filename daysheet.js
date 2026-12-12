@@ -1,6 +1,6 @@
 // One school day, laid out for a person: what the supply plan and the day sheet both show.
 // No DOM, no network.
-import * as E from './engine.js?v=18';
+import * as E from './engine.js?v=19';
 
 // Lesson details are free text. Lines that start with a known label ("Prep: …", "Steps:") are pulled out,
 // so the supply plan and day sheet can show materials, the exit ticket and the steps on their own.

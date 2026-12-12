@@ -1,9 +1,9 @@
-import * as E from './engine.js?v=18';
-import * as S from './sync.js?v=18';
-import { fetchSheet } from './sheets.js?v=18';
-import * as T from './timetable.js?v=18';
-import * as D from './daysheet.js?v=18';
-import * as G from './guides.js?v=18';
+import * as E from './engine.js?v=19';
+import * as S from './sync.js?v=19';
+import { fetchSheet } from './sheets.js?v=19';
+import * as T from './timetable.js?v=19';
+import * as D from './daysheet.js?v=19';
+import * as G from './guides.js?v=19';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -397,21 +397,57 @@ function weekDays() {
   if (ui.weekMode === 'monfri') { const m = monday(from); return [0, 1, 2, 3, 4].map(i => E.addDays(m, i)); }
   return E.nextSchoolDays(st, from, 5, true);
 }
+// ---------------- Week sheet: Monday to Friday on one landscape page, to print ----------------
+// What Week shows, minus private reminders and the tap-only extras: classes and their lessons, Prep and Other,
+// duties, day notes, before and after school, and unit dates (📍).
+function viewWeekSheet(days) {
+  const t = today(), pl = E.plan(st, t);
+  const start = time => { const s = E.timeRange(time)[0]; return s === 9999 ? esc(time) : E.clock(s); };
+  const col = d => {
+    const key = E.dayKey(st, d);
+    const head = `<div class="ws-head"><b>${esc(E.fmtDate(d))}</b>${st.cycle.on && key ? ` <span>Day ${key}</span>` : ''}</div>`;
+    const off = E.noSchoolLabel(st, d) || (!E.blocksFor(st, d).length ? 'No timetable' : '');
+    if (off) return `<section class="ws-day">${head}<div class="ws-off">${esc(off)}</div></section>`;
+    const x = E.dayExtras(st, d);
+    const pins = st.anchors.filter(a => a.date === d).map(a => `<div class="ws-pin">📍 ${esc(a.label)} (${esc(E.className(st, a.classId))})</div>`).join('');
+    const rows = D.dayEntries(st, d, pl).map(e => {
+      const tm = `<span class="ws-time">${start(e.time)}</span>`;
+      if (e.kind === 'class') {
+        const what = e.typed ? `<b>${esc(e.typed)}</b>` : e.lesson ? esc(e.lesson.title) : `<span class="muted">${esc(e.empty)}</span>`;
+        return `<div class="ws-row" style="--c:${esc(e.color || '#475467')}">${tm}<div><div class="ws-cls">${esc(e.cls)}</div>${what}</div></div>`;
+      }
+      if (e.duty) return `<div class="ws-row ws-duty">${tm}<div><div class="ws-cls">Duty · ${esc(e.name)}</div><b>${esc(e.duty)}</b></div></div>`;
+      if (e.dutyOff) return `<div class="ws-row ws-break">${tm}<div>${esc(e.name)} · <s>${esc(e.dutyOff)}</s> off${e.dutyNote ? `: ${esc(e.dutyNote)}` : ''}</div></div>`;
+      if (titled(e.kind)) { const title = kindTitle(e.kind, e.name);
+        return `<div class="ws-row ws-${e.kind}">${tm}<div><div class="ws-cls">${E.KINDS[e.kind]}</div>${title ? `<b>${esc(title)}</b>` : ''}</div></div>`; }
+      return `<div class="ws-row ws-break">${tm}<div>${esc(e.name)}</div></div>`;
+    }).join('');
+    const extra = (lab, v) => v ? `<div class="ws-row ws-extra"><span class="ws-time"></span><div><div class="ws-cls">${lab}</div>${esc(v)}</div></div>` : '';
+    return `<section class="ws-day">${head}${x.note ? `<div class="ws-note">📌 ${esc(x.note)}</div>` : ''}${pins}${extra('Before school', x.before)}${rows}${extra('After school', x.after)}</section>`;
+  };
+  return `<div class="ws-wrap"><div class="weeksheet-page"><div class="ws-title"><b>Week of ${esc(E.fmtDate(days[0]))} to ${esc(E.fmtDate(days[days.length - 1]))}</b><span class="small muted">Printed ${esc(E.fmtDate(t))}</span></div>
+    <div class="weeksheet" style="grid-template-columns:repeat(${days.length},minmax(0,1fr))">${days.map(col).join('')}</div></div></div>`;
+}
+
 function viewAhead() {
   const t = today();
   const pl = E.plan(st, t);
-  const days = weekDays();
+  // The print sheet is always the Monday to Friday week, even from Next 5 days.
+  const days = ui.weekSheet ? [0, 1, 2, 3, 4].map(i => E.addDays(monday(ui.weekFrom || t), i)) : weekDays();
   if (!days.length) return `<div class="empty">Set up your timetable first.</div>`;
   const span = `${E.fmtDate(days[0])} – ${E.fmtDate(days[days.length - 1])}`;
   let html = `<div class="weeknav"><button class="btn sm" data-act="weekStep" data-n="-1" aria-label="Earlier days">‹</button>
     <b class="grow" style="text-align:center">${esc(span)}</b>
     ${ui.weekFrom && ui.weekFrom !== t ? '<button class="btn sm" data-act="weekStep" data-n="0">This week</button>' : ''}
-    <button class="btn sm" data-act="weekStep" data-n="1" aria-label="Later days">›</button></div>
-    <div class="chips"><button class="${ui.weekMode === 'next5' ? 'on' : ''}" data-act="weekMode" data-m="next5">Next 5 days</button>
+    <button class="btn sm" data-act="weekStep" data-n="1" aria-label="Later days">›</button></div>`;
+  if (ui.weekSheet) return html + `<div class="row noprint" style="margin-bottom:8px"><button class="btn sm" data-act="weekSheet">‹ Back to Week</button><span class="grow"></span><button class="btn primary sm" onclick="print()">🖨 Print</button></div>
+    <p class="small muted noprint" style="margin:0 4px 8px">Prints Monday to Friday on one sideways page. Your private 📝 reminders stay off it.</p>${viewWeekSheet(days)}`;
+  html += `<div class="chips"><button class="${ui.weekMode === 'next5' ? 'on' : ''}" data-act="weekMode" data-m="next5">Next 5 days</button>
     <button class="${ui.weekMode === 'monfri' ? 'on' : ''}" data-act="weekMode" data-m="monfri">Mon–Fri</button>
     <span class="chip-gap"></span>
     <button class="${ui.ahead === 'day' ? 'on' : ''}" data-act="aheadMode" data-m="day">By day</button>
-    <button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button></div>`;
+    <button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button>
+    <span class="chip-gap"></span><button data-act="weekSheet">🖨 Print week</button></div>`;
   if (ui.ahead === 'day') {
     html += `<p class="small muted" style="margin:0 4px 8px">Hold <b>⠿</b> and drag a lesson to another day, or onto another class the same day to swap their times. Tap a lesson to move or swap it. Tap <b>+ Add</b> for a class that's only on one day. Changed your mind? Tap <b>Undo</b> or press Ctrl+Z.</p><div class="week">`;
     for (const d of days) {
@@ -1359,7 +1395,7 @@ function setStart(id, wholeUnit) {
 
 // ---------------- actions ----------------
 const A = {
-  tab: d => { ui.tab = d.tab; if (d.tab === 'today') ui.date = weekdayOf(today()); render(); window.scrollTo(0, 0); },
+  tab: d => { ui.tab = d.tab; ui.weekSheet = false; if (d.tab === 'today') ui.date = weekdayOf(today()); render(); window.scrollTo(0, 0); },
   day: d => { const n = Number(d.n); ui.date = weekdayOf(E.addDays(ui.date, n), n < 0 ? -1 : 1); render(); },
   goToday: () => { ui.date = weekdayOf(today()); render(); },
   toggle: d => { ui.open.has(d.key) ? ui.open.delete(d.key) : ui.open.add(d.key); renderSupply.snap ? renderSupply(renderSupply.snap) : render(); },
@@ -1414,6 +1450,7 @@ const A = {
   },
   grip: () => { if (Date.now() - (drag.endedAt || 0) > 400) toast('Hold ⠿ and drag it to another day.'); },
   openDay: d => { ui.tab = 'today'; ui.date = d.date; render(); window.scrollTo(0, 0); },
+  weekSheet: () => { ui.weekSheet = !ui.weekSheet; render(); window.scrollTo(0, 0); },
   weekMode: d => { ui.weekMode = d.m; ui.weekFrom = null; render(); },
   weekStep: d => {
     const n = Number(d.n), days = weekDays();
