@@ -85,6 +85,7 @@ The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and wo
 2. Write down or print the **recovery code**. It is the only way back in if you forget the passphrase.
 3. Add your class lists (one name box per student; first name and last initial is plenty).
 4. **Marks → + Add new mark**: pick the subject and class, then how it's marked (score, level, rubric criteria, checklist, comment; mix them). Codes Absent, Excused and Awaiting stay out of the class average. Save a setup as a template to reuse it.
+5. For learning skills, pick the built-in **Learning skills (E, G, S, N)** template. It lists the six skills and marks each one E, G, S or N. Any mark can use that scale by choosing it under **Scale for levels and rubrics**.
 
 How it's kept safe:
 

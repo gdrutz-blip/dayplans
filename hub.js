@@ -7,13 +7,20 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=20';
-import * as E from './engine.js?v=20';
+import * as S from './sync.js?v=21';
+import * as E from './engine.js?v=21';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
 const RING_AAD = 'dayplans-hub-key';
 const LEVELS = ['R', '1-', '1', '1+', '2-', '2', '2+', '3-', '3', '3+', '4-', '4', '4+'];
+// Report card learning skills scale: Excellent, Good, Satisfactory, Needs improvement.
+const EGSN = ['E', 'G', 'S', 'N'];
+const scaleOf = how => (how?.scale === 'egsn' ? EGSN : LEVELS);
+const LS_SKILLS = ['Responsibility', 'Organization', 'Independent Work', 'Collaboration', 'Initiative', 'Self-Regulation'];
+// Built-in template, always offered when adding a mark.
+const LS_TPL = { id: 'builtin:ls', name: 'Learning skills (E, G, S, N)', subject: 'Learning Skills', tag: '',
+  how: { score: null, level: false, rubric: LS_SKILLS.map((name, i) => ({ id: 'ls' + i, name })), check: [], comment: true, scale: 'egsn' } };
 const CODES = { ABS: 'Absent', EXC: 'Excused', AWT: 'Awaiting' };
 const TAGS = ['Test', 'Quiz', 'Exit ticket', 'Diagnostic', 'Assignment', 'Project', 'Presentation', 'Performance', 'Other'];
 const DEFAULTS = { classes: ['8A', '8B'], subjects: ['Math', 'Language', 'Science', 'Phys Ed', 'Drama', 'Dance'] };
@@ -265,8 +272,9 @@ function summary(m, c) {
 function howText(how) {
   const out = [];
   if (how?.score) out.push(how.score.out == 100 ? 'Percent' : `Score out of ${how.score.out}`);
-  if (how?.rubric?.length) out.push(`Rubric (${how.rubric.length} criteria)`);
-  if (how?.level) out.push(how.rubric?.length ? 'Overall level' : 'Level');
+  const sc = how?.scale === 'egsn' ? ', E G S N' : '';
+  if (how?.rubric?.length) out.push(`Rubric (${how.rubric.length} criteria${sc})`);
+  if (how?.level) out.push(how.rubric?.length ? 'Overall level' : `Level${sc ? ' (E G S N)' : ''}`);
   if (how?.check?.length) out.push(`Checklist (${how.check.length})`);
   if (how?.comment) out.push('Comment');
   return out.join(' + ');
@@ -423,7 +431,7 @@ function viewMark() {
   if (how.level) head.push(`<th>${crit.length ? 'Overall' : 'Level'}</th>`);
   chk.forEach(r => head.push(`<th>${esc(r.name)}</th>`));
   if (how.comment) head.push('<th class="wide">Comment</th>');
-  const lvlSel = (v, attrs) => `<select class="hub-in" ${attrs}><option value=""></option>${LEVELS.map(l => `<option ${l === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const lvlSel = (v, attrs) => `<select class="hub-in" ${attrs}><option value=""></option>${scaleOf(how).map(l => `<option ${l === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const row = s => {
     const c = m.grid?.[s.id] || {}, dis = c.code ? 'disabled' : '', a = f => `data-hchg="cell" data-s="${s.id}" data-f="${f}" ${dis}`;
     let r = `<tr class="${c.code ? 'coded code-' + c.code : ''}"><td class="sticky">${esc(s.name)}</td>
@@ -449,13 +457,14 @@ const countsLine = n => [`${n.marked}/${n.total} marked`, n.ABS && `${n.ABS} Abs
 
 function viewMarkSetup() {
   if (!draft) draft = h.entries[h.markId] ? JSON.parse(JSON.stringify(h.entries[h.markId])) : blankDraft();
-  const d = draft, how = d.how, s = settings(), tpls = all('template').sort((a, b) => a.name.localeCompare(b.name));
+  const d = draft, how = d.how, s = settings(), tpls = [LS_TPL, ...all('template').sort((a, b) => a.name.localeCompare(b.name))];
+  const subjects = s.subjects.includes(d.subject) ? s.subjects : [...s.subjects, d.subject];
   const lines = list => (list || []).map(x => x.name).join('\n');
   return `<div class="card"><div class="row"><button class="btn ghost sm" data-h="cancelSetup">‹ Cancel</button></div>
     <h3>${d.isNew ? 'Add new mark' : 'Edit setup'}</h3>
-    ${d.isNew && tpls.length ? `<label class="field">Start from a template<select data-hchg="useTpl"><option value="">None</option>${tpls.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}
+    ${d.isNew ? `<label class="field">Start from a template<select data-hchg="useTpl"><option value="">None</option>${tpls.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}
     <form data-hform="markSetup" id="markSetup">
-    <label class="field">Subject<select id="mSubject">${s.subjects.map(x => `<option ${x === d.subject ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+    <label class="field">Subject<select id="mSubject">${subjects.map(x => `<option ${x === d.subject ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
     <div class="field">Class<div class="row wrap">${s.classes.map(c => `<label class="check"><input type="checkbox" class="mCls" value="${esc(c)}" ${d.classes.includes(c) ? 'checked' : ''}> ${esc(c)}</label>`).join('')}</div></div>
     <label class="field">Name<input id="mTitle" value="${esc(d.title)}" placeholder="Unit 3 test"></label>
     <div class="row wrap"><label class="field grow">Date<input id="mDate" type="date" value="${esc(d.date)}"></label>
@@ -463,7 +472,8 @@ function viewMarkSetup() {
     <label class="field">Expectations it covers (optional)<input id="mExp" value="${esc(d.exp)}" placeholder="B2.1, B2.3"></label>
     <div class="section-title" style="margin-left:0">How you marked it (pick one or more)</div>
     <label class="check"><input type="checkbox" id="hScore" ${how.score ? 'checked' : ''}> Percent, or a score out of <input id="hOut" class="input inl" type="number" min="1" step="any" value="${esc(how.score?.out ?? 100)}"></label>
-    <label class="check"><input type="checkbox" id="hLevel" ${how.level ? 'checked' : ''}> Level (R, 1- to 4+). With a rubric, this is the overall level</label>
+    <label class="field">Scale for levels and rubrics<select id="hScale"><option value="">Levels (R, 1- to 4+)</option><option value="egsn" ${how.scale === 'egsn' ? 'selected' : ''}>Learning skills (E, G, S, N)</option></select></label>
+    <label class="check"><input type="checkbox" id="hLevel" ${how.level ? 'checked' : ''}> Level. With a rubric, this is the overall level</label>
     <label class="check"><input type="checkbox" id="hRubric" ${how.rubric?.length ? 'checked' : ''}> Rubric, one level per criterion</label>
     <label class="field sub">Criteria, one per line<textarea id="hCrit" rows="4" placeholder="Knowledge\nThinking\nCommunication\nApplication">${esc(lines(how.rubric))}</textarea></label>
     <label class="check"><input type="checkbox" id="hCheck" ${how.check?.length ? 'checked' : ''}> Checklist of done or not yet</label>
@@ -504,6 +514,7 @@ function readSetup() {
     check: $('#hCheck').checked ? linesToItems($('#hItems').value, d.how.check) : [],
     comment: $('#hComment').checked,
   };
+  if ($('#hScale').value === 'egsn') d.how.scale = 'egsn';
   if (d.isNew) { d.saveTpl = $('#mSaveTpl').checked; d.tplName = $('#mTplName').value.trim(); }
 }
 async function saveSetup() {
@@ -514,6 +525,8 @@ async function saveSetup() {
   if (!hasHow(d.how)) throw oops('Pick at least one way you marked it.');
   if ($('#hRubric').checked && !d.how.rubric.length) throw oops('Type the rubric criteria, one per line.');
   if ($('#hCheck').checked && !d.how.check.length) throw oops('Type the checklist items, one per line.');
+  const s = settings();
+  if (!s.subjects.includes(d.subject)) put({ k: 'settings', id: 'settings', classes: s.classes, subjects: [...s.subjects, d.subject] });
   if (d.isNew && d.saveTpl) {
     const name = d.tplName || `${d.tag || d.subject}: ${howText(d.how)}`;
     put({ k: 'template', id: newId(), name, subject: d.subject, tag: d.tag, how: d.how });
@@ -718,10 +731,14 @@ function onSubmit(e) {
 const CHG = {
   codeSaved: (d, el) => { const b = $('#hubFinish'); if (b) b.disabled = !el.checked; },
   useTpl: (d, el) => {
-    const t = h.entries[el.value]; if (!t || !draft) return;
+    const t = el.value === LS_TPL.id ? LS_TPL : h.entries[el.value]; if (!t || !draft) return;
     readSetup();
     draft.how = JSON.parse(JSON.stringify(t.how)); draft.tag = t.tag || draft.tag;
-    if (t.subject && settings().subjects.includes(t.subject)) draft.subject = t.subject;
+    if (t.how?.rubric) draft.how.rubric = t.how.rubric.map(r => ({ ...r, id: newId().slice(0, 8) }));
+    const subj = t.subject && settings().subjects.find(x => x.toLowerCase() === t.subject.toLowerCase());
+    if (subj) draft.subject = subj;
+    else if (t === LS_TPL) draft.subject = t.subject;
+    if (t === LS_TPL && !draft.title) draft.title = 'Learning skills';
     ctx.render();
   },
   name: (d, el) => { const s = h.entries[d.id]; if (s && s.name !== el.value.trim()) put({ ...s, name: el.value.trim() }); },
