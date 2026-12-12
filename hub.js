@@ -7,8 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=21';
-import * as E from './engine.js?v=21';
+import * as S from './sync.js?v=22';
+import * as E from './engine.js?v=22';
+import * as G from './google.js?v=22';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
@@ -23,6 +24,12 @@ const LS_TPL = { id: 'builtin:ls', name: 'Learning skills (E, G, S, N)', subject
   how: { score: null, level: false, rubric: LS_SKILLS.map((name, i) => ({ id: 'ls' + i, name })), check: [], comment: true, scale: 'egsn' } };
 const CODES = { ABS: 'Absent', EXC: 'Excused', AWT: 'Awaiting' };
 const TAGS = ['Test', 'Quiz', 'Exit ticket', 'Diagnostic', 'Assignment', 'Project', 'Presentation', 'Performance', 'Other'];
+// Optional colour tag on an observation (a quick note): observation, conversation or product.
+const OCP = { O: ['Observation', 'blue'], C: ['Conversation', 'green'], P: ['Product', 'orange'] };
+// What kind of assessment a mark is, for the second line of its column header in your Assessment sheet.
+const KIND_OF = { Test: 'OF learning', Quiz: 'OF learning', Project: 'OF learning', Presentation: 'OF learning', Performance: 'OF learning',
+  'Exit ticket': 'FOR learning', Diagnostic: 'FOR learning', Assignment: 'FOR learning' };
+const PROFILE = [['strengths', 'Strengths'], ['interests', 'Interests'], ['learns', 'How they learn best'], ['goals', 'Goals']];
 const DEFAULTS = { classes: ['8A', '8B'], subjects: ['Math', 'Language', 'Science', 'Phys Ed', 'Drama', 'Dance'] };
 
 const $ = sel => document.querySelector(sel);
@@ -43,7 +50,10 @@ const h = {
   mode: 'unlock',   // unlock | recover
   view: 'marks', subject: null, cls: '', markId: null, editSetup: false, marksView: 'list', notesCls: '',
   listCls: '', syncErr: false, needRender: false, newRow: null,
+  sid: null, scope: '', stuCls: '', from: 'students', starter: {},
 };
+// What the hub read from your Google Sheets. Kept in memory only: shown, never saved or synced.
+const g = { state: 'off', err: '', at: 0, obs: [], review: 0, title: {}, tabs: [], assess: {}, unmatched: [], writing: false, writeErr: '', backing: false };
 let cache = blankCache(null);
 function blankCache(uid) { return { uid, ring: null, docs: {}, pending: {}, since: 0 }; }
 function loadCache(uid) {
@@ -118,6 +128,7 @@ function put(obj) {
     cache.pending[id] = 1; saveCache(); flushSoon();
   }).catch(e => { console.error(e); ctx.toast('Could not save that. Try again.'); }).finally(() => { queued--; });
   ctx.header();
+  afterChange(obj);
   return queue;
 }
 function remove(id) {
@@ -192,7 +203,8 @@ export function init(c) {
 async function onUser(u) {
   if (u && h.user && u.uid === h.user.uid && h.ringState !== 'error') return; // same person again: nothing to do
   S.hubUnwatch();
-  h.key = null; h.entries = {}; h.setup = null; h.err = '';
+  h.key = null; h.entries = {}; h.setup = null; h.err = ''; h.sid = null;
+  gClear(); if (!u) G.forget();
   h.user = u || null;
   if (!u) { h.ring = null; h.ringState = 'idle'; softRender(); return; }
   cache = loadCache(u.uid);
@@ -217,11 +229,13 @@ async function unlocked(key, keep = true) {
   await openAll();
   if (h.bad) console.warn(h.bad + ' hub entries could not be opened with this key');
   startWatch();
+  if (G.connected() && gconf().clientId) gStart().catch(console.error);
 }
 export async function lock() {
   S.hubUnwatch();
   if (h.user) await dropKey(h.user.uid);
-  h.key = null; h.entries = {}; h.mode = 'unlock';
+  h.key = null; h.entries = {}; h.mode = 'unlock'; h.sid = null;
+  gClear(); G.forget();
   if (ctx.active()) ctx.render();
 }
 export function isUnlocked() { return !!h.key; }
@@ -291,7 +305,387 @@ function markCounts(m) {
   return n;
 }
 
+// ---------------- Google Sheets and Drive ----------------
+function gconf() { return h.entries.google || {}; }
+function setG(patch) { put({ ...gconf(), k: 'google', id: 'google', ...patch }); }
+const gReady = () => !!(gconf().clientId && (gconf().obsId || gconf().assessId));
+function gClear() {
+  Object.assign(g, { state: 'off', err: '', at: 0, obs: [], review: 0, title: {}, tabs: [], assess: {}, unmatched: [], writing: false, writeErr: '', backing: false });
+  clearTimeout(writeTimer); clearTimeout(backupTimer);
+}
+// Changes to marks go to your sheet a few seconds later; a backup is made once a day on days you use the hub.
+let writeTimer = null, backupTimer = null;
+function afterChange(obj) {
+  if (!h.key || !G.connected()) return;
+  if (obj.k === 'mark') { clearTimeout(writeTimer); writeTimer = setTimeout(() => writeMarks().catch(console.error), 4000); }
+  if (obj.k !== 'google') { clearTimeout(backupTimer); backupTimer = setTimeout(() => backupIfDue().catch(console.error), 15000); }
+}
+async function gStart() {
+  await gLoad();
+  await writeMarks();
+  await backupIfDue();
+}
+// Name matching: sheet names land on a student by their name box or any other names you gave them.
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim();
+function nameKey(name) { // "Alex Rogers" -> { full: "alex rogers", first: "alex", ini: "r" }
+  const w = norm(name).split(' ').filter(Boolean);
+  return { full: w.join(' '), first: w[0] || '', ini: w.length > 1 ? w[w.length - 1][0] : '' };
+}
+const namesOf = s => [s.name, ...String(s.aka || '').split(',')].map(x => x.trim()).filter(Boolean);
+const ignoreKey = (raw, cls) => norm(raw) + '|' + (cls || '');
+// Exact name first, then first name + last initial, then first name alone when one side has no last name.
+// If two students fit at a step, it's left for you to pick.
+function matchName(raw, cls) {
+  const w = nameKey(raw); if (!w.full) return null;
+  const pool = students(settings().classes.includes(cls) ? cls : '');
+  const tests = [
+    k => k.full === w.full,
+    k => k.first === w.first && k.ini && w.ini && k.ini === w.ini,
+    k => k.first === w.first && (!k.ini || !w.ini),
+  ];
+  for (const t of tests) {
+    const hits = pool.filter(s => namesOf(s).some(n => t(nameKey(n))));
+    if (hits.length === 1) return hits[0].id;
+    if (hits.length > 1) return null;
+  }
+  return null;
+}
+function rematch() {
+  const ign = new Set(gconf().ignore || []), seen = new Map();
+  const miss = (raw, cls, where) => {
+    const k = ignoreKey(raw, cls); if (ign.has(k)) return;
+    if (!seen.has(k)) seen.set(k, { raw, cls, where: new Set(), n: 0 });
+    const x = seen.get(k); x.where.add(where); x.n++;
+  };
+  g.obs.forEach(o => { o.sid = matchName(o.raw, o.cls); if (!o.sid) miss(o.raw, o.cls, 'Observation Tracker'); });
+  Object.entries(g.assess).forEach(([tab, t]) => t.rows.forEach(r => { r.sid = matchName(r.raw, ''); if (!r.sid) miss(r.raw, '', 'Assessment: ' + tab); }));
+  g.unmatched = [...seen.values()].map(x => ({ ...x, where: [...x.where].join(', ') })).sort((a, b) => a.raw.localeCompare(b.raw));
+}
+const ALIAS = { 'phys ed': ['gym', 'pe', 'phys. ed', 'physical education', 'health and physical education'], language: ['language arts', 'ela', 'literacy'] };
+function tabFor(subject) {
+  const t = (gconf().tabs || {})[subject];
+  if (t === '-') return '';
+  if (t && g.tabs.some(x => x.title === t)) return t;
+  if (t && !g.tabs.length) return t;
+  const want = [norm(subject), ...(ALIAS[norm(subject)] || [])];
+  return (g.tabs.find(x => want.includes(norm(x.title))) || {}).title || '';
+}
+const sameSubject = (a, b) => { const x = norm(a), y = norm(b); return x === y || (ALIAS[x] || []).includes(y) || (ALIAS[y] || []).includes(x); };
+function isoOf(v) {
+  const t = String(v || '').trim(); if (!t) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t); if (m) return m[0];
+  const d = new Date(t); if (isNaN(d)) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+// An Assessment sheet tab: the header row is the one that starts with "Student"; names are in column A below it.
+function parseAssess(rows) {
+  const hr = rows.findIndex((r, i) => i < 8 && /^(student|students|name)s?$/i.test(String(r?.[0] || '').trim()));
+  if (hr < 0) return null;
+  const head = rows[hr] || [];
+  const cols = head.map((x, i) => {
+    if (!i || !String(x || '').trim()) return null;
+    const [title, ...rest] = String(x).split('\n'); const sub = rest.join(' ').trim();
+    return { col: i, title: title.trim(), sub, hub: /(^|·)\s*hub\s*$/i.test(sub), head: String(x) };
+  }).filter(Boolean);
+  const data = [];
+  for (let i = hr + 1; i < rows.length; i++) { const raw = String(rows[i]?.[0] || '').trim(); if (raw) data.push({ raw, row: i + 1, vals: rows[i] }); }
+  return { hr: hr + 1, cols, rows: data, width: head.length, last: rows.length };
+}
+async function gLoad() {
+  const c = gconf(); if (!G.connected() || !gReady()) return;
+  g.state = 'loading'; g.err = ''; softRender();
+  try {
+    if (c.obsId) {
+      const meta = await G.tabs(c.obsId); g.title.obs = meta.title;
+      const want = ['Observations', 'Needs Review'].filter(t => meta.tabs.some(x => x.title === t));
+      const r = await G.read(c.obsId, want);
+      const rows = r.Observations || [], hd = (rows[0] || []).map(norm), ix = n => hd.indexOf(n);
+      const I = { date: ix('date'), stu: ix('student'), cls: ix('class'), subj: ix('subject'), unit: ix('unit'), exp: ix('expectation'), obs: ix('observation'), orig: ix('original note') };
+      g.obs = rows.slice(1).map(x => ({ date: isoOf(x[I.date]), raw: String(x[I.stu] || '').trim(), cls: String(x[I.cls] || '').trim(), subject: String(x[I.subj] || '').trim(),
+        unit: String(x[I.unit] || '').trim(), exp: String(x[I.exp] || '').trim(), text: String(x[I.obs] || x[I.orig] || '').trim() })).filter(o => o.raw && o.text);
+      const nr = r['Needs Review'] || [], st = (nr[0] || []).map(norm).indexOf('status');
+      g.review = nr.slice(1).filter(x => x.some(v => String(v).trim()) && (st < 0 ? true : !/^(filed|done|resolved)$/i.test(String(x[st] || '').trim()))).length;
+    }
+    if (c.assessId) {
+      const meta = await G.tabs(c.assessId); g.title.assess = meta.title; g.tabs = meta.tabs;
+      const want = [...new Set(settings().subjects.map(tabFor).filter(Boolean))];
+      const r = await G.read(c.assessId, want);
+      g.assess = {};
+      want.forEach(t => { const p = parseAssess(r[t] || []); if (p) g.assess[t] = p; });
+    }
+    rematch();
+    g.state = 'ok'; g.at = Date.now();
+  } catch (e) { console.error(e); g.state = 'error'; g.err = e.userMsg || 'Could not read your sheets.'; }
+  softRender();
+}
+
+// ---------------- marks into your Assessment sheet ----------------
+const scaleName = how => (how?.scale === 'egsn' ? 'E G S N' : 'Level 1–4');
+// Each way you marked it becomes one column: score, each rubric criterion, overall level, checklist, comment.
+function markParts(m) {
+  const how = m.how || {}, out = [];
+  const code = c => (c?.code ? CODES[c.code] : null);
+  if (how.score) out.push({ key: 'score', label: how.score.out == 100 ? '' : 'Score', scale: how.score.out == 100 ? 'Percent' : `x/${how.score.out}`,
+    val: c => code(c) ?? (c?.score === '' || c?.score == null ? '' : Number(c.score)) });
+  (how.rubric || []).forEach(r => out.push({ key: 'r:' + r.id, label: r.name, scale: scaleName(how), val: c => code(c) ?? (c?.rub?.[r.id] || '') }));
+  if (how.level) out.push({ key: 'level', label: how.rubric?.length ? 'Overall' : '', scale: scaleName(how), val: c => code(c) ?? (c?.level || '') });
+  if (how.check?.length) out.push({ key: 'chk', label: 'Checklist', scale: `done of ${how.check.length}`,
+    val: c => code(c) ?? ((how.check || []).some(k => c?.chk?.[k.id]) ? `${how.check.filter(k => c?.chk?.[k.id]).length}/${how.check.length}` : '') });
+  if (how.comment) out.push({ key: 'comment', label: 'Comment', scale: 'comment', val: c => code(c) ?? (c?.comment || '') });
+  return out;
+}
+const shortDate = d => { const x = new Date(d + 'T12:00'); return isNaN(x) ? d : x.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }); };
+function headerFor(m, p, many) {
+  const top = m.title + (many && p.label ? ': ' + p.label : '');
+  return `${top}\n${[KIND_OF[m.tag], p.scale, shortDate(m.date), 'hub'].filter(Boolean).join(' · ')}`;
+}
+function hashOf(m) {
+  const t = JSON.stringify([m.title, m.date, m.tag, m.subject, m.classes, m.how, m.grid]);
+  let x = 5381; for (let i = 0; i < t.length; i++) x = ((x << 5) + x + t.charCodeAt(i)) | 0;
+  return String(x);
+}
+const wantsWrite = m => gconf().assessId && gconf().write !== false && tabFor(m.subject) && hashOf(m) !== m.sheetHash;
+function marksWaiting() { return gconf().assessId && gconf().write !== false ? all('mark').filter(m => tabFor(m.subject) && hashOf(m) !== m.sheetHash).length : 0; }
+async function writeMarks() {
+  if (g.writing || !h.key || !G.connected() || !g.tabs.length) return;
+  const list = all('mark').filter(wantsWrite).sort((a, b) => (a.made || 0) - (b.made || 0));
+  if (!list.length) return;
+  g.writing = true; g.writeErr = ''; ctx.header();
+  try { for (const m of list) await writeMark(m); }
+  catch (e) { console.error(e); g.writeErr = e.userMsg || 'Could not add marks to your sheet.'; }
+  g.writing = false; ctx.header(); softRender();
+}
+async function writeMark(m0) {
+  const id = gconf().assessId, tab = tabFor(m0.subject);
+  const m = h.entries[m0.id]; if (!m) return;
+  const sent = hashOf(m);
+  const rows = (await G.read(id, [tab]))[tab] || [];
+  const t = parseAssess(rows);
+  if (!t) throw oops(`I couldn’t find the row that starts with “Student” in the ${tab} tab, so nothing was added there.`);
+  const parts = markParts(m), many = parts.length > 1, old = m.sheet?.tab === tab ? (m.sheet.cols || {}) : {};
+  const headRow = rows[t.hr - 1] || [];
+  let next = Math.max(t.width, 1);
+  const used = new Set();
+  const placed = parts.map(p => {
+    const hd = headerFor(m, p, many);
+    let col = headRow.findIndex((x, i) => i > 0 && !used.has(i) && (x === old[p.key] || x === hd));
+    if (col < 0) col = next++;
+    used.add(col); return { p, hd, col };
+  });
+  // Rows: each student in this mark's classes, on the row with their name, or a new row at the bottom.
+  const rowOf = {};
+  t.rows.forEach(r => { const sid = matchName(r.raw, ''); if (sid && !rowOf[sid]) rowOf[sid] = r.row; });
+  const kids = (m.classes || []).flatMap(c => students(c));
+  let lastRow = Math.max(t.hr, ...t.rows.map(r => r.row));
+  const added = [];
+  kids.forEach(s => { if (!rowOf[s.id]) { rowOf[s.id] = ++lastRow; added.push(s.name); } });
+  const sidAt = {}; Object.entries(rowOf).forEach(([sid, r]) => { sidAt[r] = sid; });
+  const inMark = new Set(kids.map(s => s.id));
+  const cols = placed.map(({ p, hd, col }) => {
+    const values = [hd];
+    for (let r = t.hr + 1; r <= lastRow; r++) {
+      const sid = sidAt[r];
+      values.push(sid && inMark.has(sid) ? p.val(m.grid?.[sid]) : (rows[r - 1]?.[col] ?? ''));
+    }
+    return { col, top: t.hr, values };
+  });
+  if (added.length) cols.push({ col: 0, top: lastRow - added.length + 1, values: added });
+  await G.writeColumns(id, tab, cols);
+  const now = h.entries[m.id]; if (!now) return;
+  const sheet = { tab, cols: Object.fromEntries(placed.map(x => [x.p.key, x.hd])) };
+  put({ ...now, sheet, sheetHash: hashOf(now) === sent ? sent : now.sheetHash });
+  if (hashOf(now) !== sent) { clearTimeout(writeTimer); writeTimer = setTimeout(() => writeMarks().catch(console.error), 2000); }
+  // Keep what's shown in step with the sheet.
+  const fresh = await G.read(id, [tab]).catch(() => null);
+  if (fresh) { const p2 = parseAssess(fresh[tab] || []); if (p2) { g.assess[tab] = p2; rematch(); } }
+}
+
+// ---------------- automatic locked backups to your Drive ----------------
+const backupName = d => `teacher-hub-locked-backup-${d}.json`;
+const backupText = () => JSON.stringify({ kind: 'dayplans-hub-backup', made: Date.now(), ring: h.ring, docs: cache.docs });
+async function backupIfDue(force = false) {
+  const c = gconf();
+  if (g.backing || !h.key || !G.connected() || !c.clientId) return;
+  if (!force && (c.backup === false || c.lastBackup === today())) return;
+  g.backing = true;
+  try {
+    await queue; // everything typed so far is locked first
+    const folder = await G.ensureFolder(c.folder);
+    await G.saveBackup(folder, backupName(today()), backupText());
+    setG({ folder, lastBackup: today(), lastBackupAt: Date.now() });
+    if (force) ctx.toast('Locked backup saved to your Google Drive');
+  } catch (e) { console.error(e); if (force) ctx.toast(e.userMsg || 'Could not save the backup to Drive.'); }
+  g.backing = false; softRender();
+}
+
 // ---------------- views ----------------
+// ---------------- one student: everything in one place ----------------
+function profileOf(sid) { return h.entries['prof_' + sid] || {}; }
+function longValue(m, c) {
+  if (!c) return '';
+  if (c.code) return CODES[c.code];
+  const parts = markParts(m).map(p => {
+    let v = p.val(c); if (v === '' || v == null) return '';
+    if (p.key === 'score') v = m.how.score.out == 100 ? `${v}%` : `${v}/${m.how.score.out} (${pct(v, m.how.score.out)}%)`;
+    return p.key === 'comment' ? `Comment: ${v}` : p.label ? `${p.label} ${v}` : String(v);
+  }).filter(Boolean);
+  return parts.join(' · ');
+}
+// Everything on one student, for one subject or all, oldest to newest.
+function evidence(sid, scope) {
+  const s = h.entries[sid]; if (!s) return [];
+  const subs = scope ? [scope] : settings().subjects;
+  const out = subs.map(subject => {
+    const marks = all('mark').filter(m => m.subject === subject && (m.classes || []).includes(s.cls))
+      .map(m => ({ date: m.date, kind: 'mark', unit: m.unit || '', title: m.title, tag: m.tag, value: longValue(m, m.grid?.[sid]), id: m.id }))
+      .filter(x => x.value);
+    const tab = g.state === 'ok' ? tabFor(subject) : '';
+    const t = tab && g.assess[tab];
+    const row = t && t.rows.find(r => r.sid === sid);
+    const sheet = row ? t.cols.filter(c => !c.hub && String(row.vals[c.col] ?? '').trim()).map(c => ({ title: c.title, sub: c.sub, value: String(row.vals[c.col]).trim() })) : [];
+    const obs = g.obs.filter(o => o.sid === sid && sameSubject(o.subject, subject))
+      .map(o => ({ date: o.date, kind: 'obs', src: 'tracker', unit: o.unit, exp: o.exp, text: o.text }));
+    const notes = all('note').filter(n => n.sid === sid && n.subject === subject)
+      .map(n => ({ date: n.date, kind: 'obs', src: 'hub', tag: n.tag || '', text: n.text, unit: '' }));
+    const timeline = [...marks, ...obs, ...notes].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    return { subject, sheet, sheetTab: tab, timeline };
+  }).filter(x => scope || x.sheet.length || x.timeline.length);
+  const general = all('note').filter(n => n.sid === sid && !n.subject).map(n => ({ date: n.date, kind: 'obs', src: 'hub', tag: n.tag || '', text: n.text, unit: '' }))
+    .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  if (general.length) out.push({ subject: '', sheet: [], timeline: general });
+  return out;
+}
+// Group a subject's dated evidence by unit, in the order units first came up.
+function byUnit(list) {
+  const groups = new Map();
+  list.forEach(x => { const u = x.unit || ''; if (!groups.has(u)) groups.set(u, []); groups.get(u).push(x); });
+  const named = [...groups.entries()].filter(([u]) => u), rest = groups.get('') || [];
+  return named.length ? [...named, ...(rest.length ? [['Other evidence', rest]] : [])] : [['', rest]];
+}
+const lineOf = x => x.kind === 'mark'
+  ? `${x.date || ''} · Mark: ${x.title}${x.tag ? ` (${x.tag})` : ''} · ${x.value}`
+  : `${x.date || ''} · ${x.src === 'tracker' ? 'Observation (tracker)' : x.tag ? OCP[x.tag][0] : 'Note'}${x.exp ? ` · ${x.exp}` : ''}: ${x.text}`;
+const starterFor = scope => `Here is Grade 8 ${scope ? scope.toLowerCase() + ' ' : ''}evidence for one student. Write a short learning profile.`;
+function copyText(sid, scope) {
+  const s = h.entries[sid], prof = profileOf(sid), ev = evidence(sid, scope);
+  const lines = [h.starter[sid + '|' + scope] ?? starterFor(scope), '', `Student: ${s.name} (${s.cls})`, `Subjects: ${scope || 'all'}`];
+  const p = PROFILE.filter(([k]) => prof[k]);
+  if (p.length) { lines.push('', 'PROFILE'); p.forEach(([k, t]) => lines.push(`${t}: ${prof[k]}`)); }
+  ev.forEach(sec => {
+    if (!sec.sheet.length && !sec.timeline.length) return;
+    lines.push('', (sec.subject || 'General notes').toUpperCase());
+    if (sec.sheet.length) { lines.push('From the Assessment sheet (no dates):'); sec.sheet.forEach(x => lines.push(`- ${x.title}${x.sub ? ` (${x.sub})` : ''}: ${x.value}`)); }
+    byUnit(sec.timeline).forEach(([u, list]) => { if (u) lines.push(`Unit: ${u}`); list.forEach(x => lines.push('- ' + lineOf(x))); });
+  });
+  if (!ev.some(sec => sec.sheet.length || sec.timeline.length)) lines.push('', `No ${scope ? scope + ' ' : ''}marks or observations yet.`);
+  return lines.join('\n');
+}
+
+function viewStudents() {
+  const cl = settings().classes;
+  if (!cl.includes(h.stuCls)) h.stuCls = cl[0];
+  const list = students(h.stuCls);
+  const subjOf = sid => all('mark').filter(m => (m.classes || []).includes(h.entries[sid]?.cls) && cellFilled(m, m.grid?.[sid])).length;
+  const obsN = sid => g.obs.filter(o => o.sid === sid).length + all('note').filter(n => n.sid === sid).length;
+  return gCard('students') + classChips(h.stuCls, 'stuCls', false) + (list.length
+    ? `<div class="list">${list.map(s => `<div class="item" data-h="openStudent" data-id="${s.id}"><span class="grow"><b>${esc(s.name || '(no name)')}</b>
+        <span class="small muted">${subjOf(s.id)} marks · ${obsN(s.id)} observations</span></span><span class="muted">›</span></div>`).join('')}</div>`
+    : `<div class="empty">No students in ${esc(h.stuCls)} yet. Add them in Class lists.</div>`);
+}
+function viewStudent() {
+  const s = h.entries[h.sid];
+  if (!s || s.gone) { h.view = 'students'; return viewStudents(); }
+  const prof = profileOf(s.id), scope = h.scope, ev = evidence(s.id, scope);
+  const key = s.id + '|' + scope;
+  const item = x => x.kind === 'mark'
+    ? `<div class="tl mark"><span class="when">${esc(fmt(x.date))}</span><span class="grow"><b>${esc(x.title)}</b>${x.tag ? ` <span class="extra-tag">${esc(x.tag)}</span>` : ''}<br><span class="small">${esc(x.value)}</span></span></div>`
+    : `<div class="tl obs"><span class="when">${esc(fmt(x.date))}</span><span class="grow">${x.src === 'tracker' ? '<span class="src">Tracker</span>' : x.tag ? ocpChip(x.tag) : '<span class="src">Note</span>'}${x.exp ? ` <span class="small muted">${esc(x.exp)}</span>` : ''}<br>${esc(x.text)}</span></div>`;
+  const secs = ev.map(sec => `<div class="card"><h3>${esc(sec.subject || 'General notes')}</h3>
+    ${sec.sheet.length ? `<details><summary class="small"><b>${sec.sheet.length}</b> from your Assessment sheet (${esc(sec.sheetTab)} tab)</summary><div class="small">${sec.sheet.map(x => `<div class="row"><span class="grow">${esc(x.title)} <span class="muted">${esc(x.sub)}</span></span><b>${esc(x.value)}</b></div>`).join('')}</div></details>` : ''}
+    ${byUnit(sec.timeline).map(([u, list]) => (u ? `<div class="section-title" style="margin-left:0">${esc(u)}</div>` : '') + list.map(item).join('')).join('') || (sec.sheet.length ? '' : '<p class="small muted">Nothing yet.</p>')}</div>`).join('');
+  return `<div class="card"><div class="row"><button class="btn ghost sm" data-h="view" data-v="${h.from === 'marks' ? 'marks' : 'students'}">‹ ${h.from === 'marks' ? 'Marks' : 'Students'}</button></div>
+    <h3 style="margin-top:6px">${esc(s.name)} <span class="small muted">${esc(s.cls)}</span></h3>
+    <label class="field">Other names in your sheets (optional, separated by commas)<input class="input" value="${esc(s.aka || '')}" data-hchg="aka" data-id="${s.id}" placeholder="Alexander, Alex Rogers"></label></div>
+    <details class="card" ${PROFILE.some(([k]) => prof[k]) ? '' : 'open'}><summary><b>Profile</b></summary>
+      ${PROFILE.map(([k, t]) => `<label class="field">${t}<textarea rows="2" data-hchg="profile" data-id="${s.id}" data-f="${k}">${esc(prof[k] || '')}</textarea></label>`).join('')}
+      <p class="small muted">Fill these in yourself, or paste back a draft you made from Copy all.</p></details>
+    <div class="chips"><button class="${!scope ? 'on' : ''}" data-h="scope" data-s="">All subjects</button>${settings().subjects.map(x => `<button class="${x === scope ? 'on' : ''}" data-h="scope" data-s="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <div class="card"><h3>Copy all</h3>
+      <label class="field">Starter line (edit it if you like)<textarea rows="2" data-hchg="starter" data-k="${esc(key)}">${esc(h.starter[key] ?? starterFor(scope))}</textarea></label>
+      <div class="row wrap"><button class="btn primary" data-h="copyAll">📋 Copy all${scope ? ' ' + esc(scope) : ''}</button><button class="btn" data-h="printStudent">🖨 Print view</button></div>
+      <p class="small muted">Copies the starter line, the profile, every mark with its date and type, observations and your notes, grouped by subject and unit, oldest to newest. Paste it into the board’s Gemini or Claude. The name is copied as you typed it.</p></div>
+    ${g.state === 'ok' ? '' : `<p class="small muted pad">${gconf().clientId ? 'Connect Google to see your sheets here too.' : 'Your Observation Tracker and Assessment sheet show here once Google is set up (⚙ Hub → Google).'}</p>`}
+    ${secs || `<div class="empty">Nothing for ${esc(s.name)}${scope ? ' in ' + esc(scope) : ''} yet.</div>`}`;
+}
+const ocpChip = t => (OCP[t] ? `<span class="ocp ocp-${OCP[t][1]}">${OCP[t][0]}</span>` : '');
+
+// ---------------- spreadsheet export ----------------
+function csvCell(v) {
+  let t = String(v ?? '');
+  if (/^[=+\-@\t]/.test(t) && !/^-?\d/.test(t)) t = "'" + t; // never runs as a formula when opened
+  return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+}
+function exportMarks(subjects, cls) {
+  const classes = cls ? [cls] : settings().classes;
+  const marks = all('mark').filter(m => subjects.includes(m.subject) && (m.classes || []).some(c => classes.includes(c)))
+    .sort((a, b) => subjects.indexOf(a.subject) - subjects.indexOf(b.subject) || (a.date || '').localeCompare(b.date || '') || (a.made || 0) - (b.made || 0));
+  const cols = marks.flatMap(m => { const ps = markParts(m); return ps.map(p => ({ m, p, head: `${subjects.length > 1 ? m.subject + ': ' : ''}${m.title}${ps.length > 1 && p.label ? ': ' + p.label : ''} (${m.date}${p.scale && p.scale !== 'comment' ? ', ' + p.scale : ''})` })); });
+  const rows = [['Class', 'Student', ...cols.map(c => c.head)]];
+  classes.forEach(c => students(c).forEach(s => rows.push([c, s.name, ...cols.map(({ m, p }) => ((m.classes || []).includes(c) ? p.val(m.grid?.[s.id]) : ''))])));
+  const text = '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  a.download = `hub-marks-${(subjects.length > 1 ? 'all-subjects' : subjects[0]).replace(/[^\w-]+/g, '-')}-${cls || 'all-classes'}-${today()}.csv`;
+  a.click();
+  return { marks: marks.length, rows: rows.length - 1 };
+}
+
+// ---------------- Google card (Students tab and ⚙ Hub) ----------------
+function gCard(where) {
+  const c = gconf();
+  if (!c.clientId) return where === 'students' ? `<div class="card small"><b>Your Google Sheets</b><br>Set up Google once in ⚙ Hub → Google to see your Observation Tracker and Assessment sheet here.</div>` : '';
+  const wait = marksWaiting();
+  if (!G.connected()) return `<div class="card hub-g"><div class="row wrap"><span class="grow"><b>Google:</b> not connected on this visit${wait ? ` · ${wait} mark${wait > 1 ? 's' : ''} waiting to go to your sheet` : ''}</span>
+    <button class="btn primary sm" data-h="gConnect">🔗 Connect Google</button></div></div>`;
+  const bits = [];
+  if (g.state === 'loading') bits.push('Reading your sheets…');
+  if (g.state === 'error') bits.push(`⚠ ${esc(g.err)}`);
+  if (g.state === 'ok') bits.push(`Read at ${new Date(g.at).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })}`);
+  if (g.state === 'ok' && c.obsId) bits.push(`${g.obs.length} observations`);
+  if (g.review) bits.push(`<b>${g.review}</b> waiting in Needs Review`);
+  if (g.writing) bits.push('Adding marks to your sheet…'); else if (wait) bits.push(`${wait} mark${wait > 1 ? 's' : ''} waiting to go to your sheet`);
+  if (g.writeErr) bits.push(`⚠ ${esc(g.writeErr)}`);
+  const um = g.unmatched;
+  return `<div class="card hub-g"><div class="row wrap"><span class="grow small">${bits.join(' · ')}</span><button class="btn sm" data-h="gRefresh">↻ Refresh</button></div>
+    ${um.length ? `<details ${where === 'students' ? 'open' : ''}><summary class="small"><b>${um.length} name${um.length > 1 ? 's' : ''} in your sheets to match</b></summary>
+      <p class="small muted">Pick the student each name belongs to. I remember it as one of their other names.</p>
+      ${um.slice(0, 40).map((u, i) => `<div class="row wrap hub-match"><span class="grow"><b>${esc(u.raw)}</b> <span class="small muted">${esc(u.cls || '')} · ${esc(u.where)} · ${u.n} row${u.n > 1 ? 's' : ''}</span></span>
+        <select class="hub-in" data-hchg="matchPick" data-i="${i}"><option value="">Pick a student…</option>${students(settings().classes.includes(u.cls) ? u.cls : '').map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.cls)})</option>`).join('')}</select>
+        <button class="btn ghost sm" data-h="matchIgnore" data-i="${i}">Not one of mine</button></div>`).join('')}
+      ${um.length > 40 ? `<p class="small muted">${um.length - 40} more after these.</p>` : ''}</details>` : ''}</div>`;
+}
+function viewGoogleSettings() {
+  const c = gconf();
+  const subj = settings().subjects;
+  return `<div class="card" id="gset"><h3>Google: your sheets and backups</h3>
+    <p class="small muted">The hub talks to Google straight from this page with your own Google sign-in. Setting it up needs a free Google Cloud project, once (README, step 6). Then paste the client ID here.</p>
+    <label class="field">Google client ID<input id="gClient" class="input" value="${esc(c.clientId || '')}" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
+    <label class="field">Observation Tracker link<input id="gObs" class="input" value="${c.obsId ? `https://docs.google.com/spreadsheets/d/${esc(c.obsId)}/edit` : ''}" placeholder="Paste the sheet’s link"></label>
+    <label class="field">Assessment sheet link<input id="gAssess" class="input" value="${c.assessId ? `https://docs.google.com/spreadsheets/d/${esc(c.assessId)}/edit` : ''}" placeholder="Paste the sheet’s link"></label>
+    <label class="check"><input type="checkbox" id="gWrite" ${c.write === false ? '' : 'checked'}> Add new hub marks to the Assessment sheet, as new columns at the end of the subject’s tab</label>
+    <label class="check"><input type="checkbox" id="gBackup" ${c.backup === false ? '' : 'checked'}> Save a locked backup to my Google Drive once a day when I use the hub</label>
+    <div class="row wrap"><button class="btn" data-h="gSave">Save</button>
+      ${c.clientId ? (G.connected() ? '<button class="btn ghost" data-h="gDisconnect">Disconnect Google on this device</button>' : '<button class="btn primary" data-h="gConnect">🔗 Connect Google</button>') : ''}</div>
+    ${c.assessId && g.tabs.length ? `<div class="section-title" style="margin-left:0">Which tab each subject uses</div>
+      ${g.title.assess ? `<p class="small muted">Sheet: ${esc(g.title.assess)}</p>` : ''}
+      ${subj.map(x => `<label class="field">${esc(x)}<select class="hub-in" data-hchg="gTab" data-s="${esc(x)}"><option value="-">Not in the sheet</option>${g.tabs.map(t => `<option ${tabFor(x) === t.title ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select></label>`).join('')}` : ''}
+    ${c.clientId ? `<div class="section-title" style="margin-left:0">Backups in Drive</div>
+      <p class="small">${c.lastBackup ? `Last saved ${esc(fmt(c.lastBackup))} in the “${G.FOLDER}” folder.` : 'None saved yet.'} The last four weeks are kept.</p>
+      <button class="btn" data-h="gBackupNow" ${G.connected() ? '' : 'disabled'}>Back up now</button>` : ''}
+    </div>`;
+}
+
+
 export function title() { return 'Teacher hub'; }
 export function headerExtra() {
   if (!h.key) return h.user && h.ring ? '<span class="sync">🔒 Locked</span>' : '';
@@ -309,11 +703,11 @@ export function view() {
   if (h.ringState === 'error') return `<div class="card"><h3>Can’t reach your hub</h3><p>Check the internet connection, then try again.</p><button class="btn" data-h="retry">Try again</button></div>`;
   if (!h.ring) return viewFirstSetup();
   if (!h.key) return h.mode === 'recover' ? viewRecover() : viewUnlock();
-  const tabs = [['marks', 'Marks'], ['classes', 'Class lists'], ['notes', 'Quick notes'], ['settings', '⚙ Hub']];
-  const cur = h.view === 'mark' ? 'marks' : h.view;
+  const tabs = [['marks', 'Marks'], ['students', 'Students'], ['classes', 'Class lists'], ['notes', 'Quick notes'], ['settings', '⚙ Hub']];
+  const cur = h.view === 'mark' ? 'marks' : h.view === 'student' ? (h.from === 'marks' ? 'marks' : 'students') : h.view;
   let html = `<div class="chips hub-tabs">${tabs.map(([v, t]) => `<button class="${cur === v ? 'on' : ''}" data-h="view" data-v="${v}">${t}</button>`).join('')}</div>`;
   if (h.bad) html += `<div class="banner warn">${h.bad} saved item${h.bad > 1 ? 's' : ''} could not be opened on this device.</div>`;
-  html += ({ marks: viewMarks, mark: viewMark, classes: viewClasses, notes: viewNotes, settings: viewSettings })[h.view]();
+  html += ({ marks: viewMarks, mark: viewMark, classes: viewClasses, notes: viewNotes, settings: viewSettings, students: viewStudents, student: viewStudent })[h.view]();
   return html;
 }
 const errBox = () => (h.err ? `<div class="banner bad">${esc(h.err)}</div>` : '');
@@ -380,6 +774,7 @@ function viewMarks() {
   let html = subjectChips() + classChips(h.cls, 'cls');
   const marks = marksFor(h.subject, h.cls);
   html += `<div class="row wrap hub-bar"><button class="btn primary" data-h="newMark">+ Add new mark</button>
+    <button class="btn sm" data-h="exportCsv" title="Download this subject's marks as a spreadsheet">⬇ Spreadsheet</button>
     <span class="grow"></span>
     <div class="chips hub-mini"><button class="${h.marksView === 'list' ? 'on' : ''}" data-h="marksView" data-v="list">List</button><button class="${h.marksView === 'grid' ? 'on' : ''}" data-h="marksView" data-v="grid">Class view</button></div></div>`;
   // Follow up: Absent and Awaiting in this subject
@@ -389,8 +784,12 @@ function viewMarks() {
   }));
   if (follow.length) html += `<details class="card hub-follow"><summary><b>Follow up:</b> ${follow.filter(f => f.code === 'ABS').length} Absent, ${follow.filter(f => f.code === 'AWT').length} Awaiting in ${esc(h.subject)}</summary>
     <div class="list">${follow.map(f => `<div class="item" data-h="openMark" data-id="${f.m.id}"><span class="grow"><b>${esc(f.s.name)}</b> <span class="small muted">${esc(f.s.cls)}</span><br><span class="small">${esc(f.m.title)} · ${esc(fmt(f.m.date))}</span></span><span class="code-tag code-${f.code}">${CODES[f.code]}</span></div>`).join('')}</div></details>`;
-  if (!marks.length) return html + `<div class="empty">No ${esc(h.subject)} marks${h.cls ? ' for ' + esc(h.cls) : ''} yet.</div>`;
-  if (h.marksView === 'grid') return html + classView(marks);
+  const tab = g.state === 'ok' ? tabFor(h.subject) : '', sheetCols = tab && g.assess[tab] ? g.assess[tab].cols.filter(c => !c.hub) : [];
+  if (gconf().clientId && !G.connected() && marksWaiting()) html += `<div class="banner info small">${marksWaiting()} mark${marksWaiting() > 1 ? 's are' : ' is'} waiting to go to your Assessment sheet. <a href="#" data-h="gConnect">Connect Google</a></div>`;
+  if (g.writeErr) html += `<div class="banner warn small">${esc(g.writeErr)}</div>`;
+  if (h.marksView === 'grid' && (marks.length || sheetCols.length)) return html + classView(marks, tab, sheetCols);
+  if (sheetCols.length) html += `<p class="small muted pad" style="padding-top:0">Plus ${sheetCols.length} mark${sheetCols.length > 1 ? 's' : ''} from the ${esc(tab)} tab of your Assessment sheet. Class view shows them.</p>`;
+  if (!marks.length) return html + `<div class="empty">No ${esc(h.subject)} marks${h.cls ? ' for ' + esc(h.cls) : ''} added in the hub yet.</div>`;
   html += `<div class="list">${marks.map(m => {
     const n = markCounts(m);
     const bits = [`${n.marked}/${n.total} marked`];
@@ -402,21 +801,28 @@ function viewMarks() {
   }).join('')}</div>`;
   return html;
 }
-function classView(marks) {
+function classView(marks, tab, sheetCols = []) {
   const cols = [...marks].reverse(); // oldest on the left
   const groups = (h.cls ? [h.cls] : settings().classes).map(c => [c, students(c)]).filter(([, l]) => l.length);
-  return `<div class="hub-scroll"><table class="hub-grid hub-overview"><thead><tr><th class="sticky">Student</th>${cols.map(m => `<th><a href="#" data-h="openMark" data-id="${m.id}">${esc(m.title)}</a><div class="small muted">${esc(fmt(m.date))}</div></th>`).join('')}</tr></thead>
-    <tbody>${groups.map(([c, list]) => `<tr class="grp"><td class="sticky" colspan="1">${esc(c)}</td><td colspan="${cols.length}"></td></tr>` + list.map(s => `<tr><td class="sticky">${esc(s.name)}</td>${cols.map(m => {
-      if (!(m.classes || []).includes(s.cls)) return '<td class="na"></td>';
-      const c = m.grid?.[s.id]; return `<td class="${c?.code ? 'code-' + c.code : ''}">${esc(summary(m, c))}</td>`;
-    }).join('')}</tr>`).join('')).join('')}</tbody></table></div>`;
+  const t = tab && g.assess[tab];
+  const rowOf = sid => t && t.rows.find(r => r.sid === sid);
+  const obsN = sid => g.obs.filter(o => o.sid === sid && sameSubject(o.subject, h.subject)).length + all('note').filter(n => n.sid === sid && n.subject === h.subject).length;
+  const n = 1 + sheetCols.length + cols.length + 1;
+  return `<div class="hub-scroll"><table class="hub-grid hub-overview"><thead><tr><th class="sticky">Student</th>${sheetCols.map(c => `<th class="sheet" title="${esc(c.sub)}">${esc(c.title)}<div class="small muted">sheet</div></th>`).join('')}${cols.map(m => `<th><a href="#" data-h="openMark" data-id="${m.id}">${esc(m.title)}</a><div class="small muted">${esc(fmt(m.date))}</div></th>`).join('')}<th>Obs.</th></tr></thead>
+    <tbody>${groups.map(([c, list]) => `<tr class="grp"><td class="sticky" colspan="1">${esc(c)}</td><td colspan="${n - 1}"></td></tr>` + list.map(s => {
+      const r = rowOf(s.id), k = obsN(s.id);
+      return `<tr><td class="sticky"><a href="#" data-h="openStudent" data-id="${s.id}" data-from="marks">${esc(s.name)}</a></td>${sheetCols.map(sc => `<td class="sheet">${esc(r ? r.vals[sc.col] ?? '' : '')}</td>`).join('')}${cols.map(m => {
+        if (!(m.classes || []).includes(s.cls)) return '<td class="na"></td>';
+        const x = m.grid?.[s.id]; return `<td class="${x?.code ? 'code-' + x.code : ''}">${esc(summary(m, x))}</td>`;
+      }).join('')}<td class="ctr">${k ? `<a href="#" data-h="openStudent" data-id="${s.id}" data-from="marks" data-scope="${esc(h.subject)}">${k}</a>` : '<span class="muted">0</span>'}</td></tr>`;
+    }).join('')).join('')}</tbody></table></div>
+    <p class="small muted pad" style="padding-top:0">${sheetCols.length ? 'Grey columns come from your Assessment sheet. ' : ''}Obs. counts observations and notes in ${esc(h.subject)}; tap a number or a name to see them.</p>`;
 }
-
 // Add new mark: the setup (draft) and the grid
 let draft = null;
 function blankDraft() {
   const cl = settings().classes;
-  return { k: 'mark', id: newId(), subject: h.subject || settings().subjects[0], classes: h.cls ? [h.cls] : [...cl], title: '', date: today(), tag: '', exp: '',
+  return { k: 'mark', id: newId(), subject: h.subject || settings().subjects[0], classes: h.cls ? [h.cls] : [...cl], title: '', date: today(), tag: '', exp: '', unit: '',
     how: { score: null, level: false, rubric: [], check: [], comment: false }, grid: {}, made: Date.now(), isNew: true, saveTpl: false, tplName: '' };
 }
 function viewMark() {
@@ -470,6 +876,7 @@ function viewMarkSetup() {
     <div class="row wrap"><label class="field grow">Date<input id="mDate" type="date" value="${esc(d.date)}"></label>
       <label class="field grow">Kind (optional)<select id="mTag"><option value=""></option>${TAGS.map(t => `<option ${t === d.tag ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
     <label class="field">Expectations it covers (optional)<input id="mExp" value="${esc(d.exp)}" placeholder="B2.1, B2.3"></label>
+    <label class="field">Unit (optional)<input id="mUnit" value="${esc(d.unit || '')}" placeholder="Unit 5: Proportional reasoning"></label>
     <div class="section-title" style="margin-left:0">How you marked it (pick one or more)</div>
     <label class="check"><input type="checkbox" id="hScore" ${how.score ? 'checked' : ''}> Percent, or a score out of <input id="hOut" class="input inl" type="number" min="1" step="any" value="${esc(how.score?.out ?? 100)}"></label>
     <label class="field">Scale for levels and rubrics<select id="hScale"><option value="">Levels (R, 1- to 4+)</option><option value="egsn" ${how.scale === 'egsn' ? 'selected' : ''}>Learning skills (E, G, S, N)</option></select></label>
@@ -506,7 +913,7 @@ function linesToItems(text, old) {
 function readSetup() {
   const d = draft;
   d.subject = $('#mSubject').value; d.classes = [...document.querySelectorAll('.mCls:checked')].map(x => x.value);
-  d.title = $('#mTitle').value.trim(); d.date = $('#mDate').value || today(); d.tag = $('#mTag').value; d.exp = $('#mExp').value.trim();
+  d.title = $('#mTitle').value.trim(); d.date = $('#mDate').value || today(); d.tag = $('#mTag').value; d.exp = $('#mExp').value.trim(); d.unit = $('#mUnit').value.trim();
   const out = Number($('#hOut').value) || 100;
   d.how = {
     score: $('#hScore').checked ? { out } : null, level: $('#hLevel').checked,
@@ -563,8 +970,9 @@ function viewNotes() {
     <div class="row wrap"><label class="field grow">Student<select id="nStudent">${list.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
     <label class="field grow">Subject<select id="nSubject"><option value="">Any</option>${settings().subjects.map(s => `<option>${esc(s)}</option>`).join('')}</select></label></div>
     <label class="field">Note<textarea id="nText" rows="3" placeholder="Explained the strategy to a partner using a number line"></textarea></label>
+    <div class="field">Kind (optional)<div class="chips ocp-pick">${Object.entries(OCP).map(([k, [t, c]]) => `<label class="ocp-opt ocp-${c}"><input type="radio" name="nTag" value="${k}"> ${t}</label>`).join('')}<label class="ocp-opt"><input type="radio" name="nTag" value="" checked> None</label></div></div>
     <button class="btn primary" type="submit">Save note</button></form>` : `<div class="card"><p>Add students to ${esc(h.notesCls)} in Class lists first.</p></div>`) +
-    (notes.length ? `<div class="list">${notes.map(n => `<div class="item"><div class="when">${esc(fmt(n.date))}</div><div class="grow"><b>${esc(nameOf(n.sid))}</b>${n.subject ? ` <span class="small muted">${esc(n.subject)}</span>` : ''}<div class="note">${esc(n.text)}</div></div>
+    (notes.length ? `<div class="list">${notes.map(n => `<div class="item"><div class="when">${esc(fmt(n.date))}</div><div class="grow"><a href="#" data-h="openStudent" data-id="${n.sid}" data-from="students"><b>${esc(nameOf(n.sid))}</b></a>${n.subject ? ` <span class="small muted">${esc(n.subject)}</span>` : ''} <button class="ocp-btn" data-h="noteTag" data-id="${n.id}" title="Tap to change the kind">${n.tag ? ocpChip(n.tag) : '<span class="ocp ocp-none">+ kind</span>'}</button><div class="note">${esc(n.text)}</div></div>
       <button class="btn ghost sm danger" data-h="rmNote" data-id="${n.id}" aria-label="Delete note">✕</button></div>`).join('')}</div>` : '<div class="empty">No notes for this class yet.</div>');
 }
 
@@ -572,6 +980,7 @@ function viewSettings() {
   const s = settings(), tpls = all('template').sort((a, b) => a.name.localeCompare(b.name));
   return `<div class="card"><h3>🔓 Unlocked on this device</h3><p class="small muted">It stays unlocked until you tap Lock or sign out, so keep your phone and laptop locked.</p>
     <button class="btn" data-h="lock">🔒 Lock now</button></div>
+    ${viewGoogleSettings()}
     <div class="card"><h3>Classes and subjects</h3>
       <label class="field">Classes, separated by commas<input id="sClasses" value="${esc(s.classes.join(', '))}"></label>
       <label class="field">Subjects, separated by commas<input id="sSubjects" value="${esc(s.subjects.join(', '))}"></label>
@@ -590,7 +999,9 @@ function viewSettings() {
       <div class="row wrap"><button class="btn" data-h="backup">Download locked backup</button>
       <label class="btn">Restore locked backup<input type="file" accept=".json,application/json" hidden data-hchg="restore"></label>
       <button class="btn ghost" data-h="resync">Reload everything from sync</button></div>
-      <p class="small muted">The backup file is locked: it opens only in this hub with your passphrase. Automatic backups to your Google Drive come in a later step.</p></div>`;
+      <p class="small muted">The backup file is locked: it opens only in this hub with your passphrase. With Google connected, a copy also goes to your Drive once a day.</p></div>
+    <div class="card"><h3>Export marks</h3><p class="small muted">A spreadsheet file (.csv) with a row per student and a column per mark, codes included. Opens in Excel or Google Sheets.</p>
+      <button class="btn" data-h="exportAll">⬇ All subjects, all classes</button></div>`;
 }
 
 // ---------------- actions ----------------
@@ -663,6 +1074,42 @@ const H = {
     a.download = `teacher-hub-locked-backup-${today()}.json`; a.click();
   },
   resync: () => { S.hubUnwatch(); cache.since = 0; saveCache(); startWatch(); ctx.toast('Reloading from sync…'); },
+  stuCls: d => { h.stuCls = d.c; ctx.render(); },
+  openStudent: d => { h.sid = d.id; h.from = d.from || 'students'; h.scope = d.scope || ''; h.view = 'student'; ctx.render(); window.scrollTo(0, 0); },
+  scope: d => { h.scope = d.s; ctx.render(); },
+  copyAll: async () => {
+    const text = copyText(h.sid, h.scope);
+    try { await navigator.clipboard.writeText(text); ctx.toast('Copied. Paste it into the board’s Gemini or Claude.'); }
+    catch { ctx.toast('Could not copy here. Use Print view instead.'); }
+  },
+  printStudent: () => {
+    const s = h.entries[h.sid]; if (!s) return;
+    const w = window.open('', '_blank'); if (!w) return ctx.toast('Allow pop-ups to print.');
+    const body = copyText(h.sid, h.scope).split('\n').slice(2).map(l => /^[A-Z][A-Z &]+$/.test(l) ? `<h3>${esc(l)}</h3>` : l.startsWith('Unit: ') ? `<h4>${esc(l.slice(6))}</h4>` : l ? `<div>${esc(l)}</div>` : '').join('');
+    w.document.write(`<title>${esc(s.name)}</title><body style="font:14px/1.45 sans-serif;padding:28px;max-width:800px">${body}</body>`);
+    w.document.close(); w.focus(); w.print();
+  },
+  noteTag: d => { const n = h.entries[d.id]; if (!n) return; const order = ['', 'O', 'C', 'P']; put({ ...n, tag: order[(order.indexOf(n.tag || '') + 1) % 4] }); ctx.render(); },
+  exportCsv: () => { const r = exportMarks([h.subject], h.cls); ctx.toast(r.marks ? `Downloaded ${r.marks} mark${r.marks > 1 ? 's' : ''}` : 'No marks to export yet'); },
+  exportAll: () => { const r = exportMarks(settings().subjects, ''); ctx.toast(r.marks ? `Downloaded ${r.marks} mark${r.marks > 1 ? 's' : ''}` : 'No marks to export yet'); },
+  gSave: () => {
+    const clientId = $('#gClient').value.trim();
+    const obsRaw = $('#gObs').value.trim(), asRaw = $('#gAssess').value.trim();
+    const obsId = obsRaw ? G.sheetIdOf(obsRaw) : '', assessId = asRaw ? G.sheetIdOf(asRaw) : '';
+    if (clientId && !/\.apps\.googleusercontent\.com$/.test(clientId)) return ctx.toast('That doesn’t look like a client ID. It ends in .apps.googleusercontent.com');
+    if ((obsRaw && !obsId) || (asRaw && !assessId)) return ctx.toast('Paste each sheet’s full link, from the address bar or Share → Copy link.');
+    setG({ clientId, obsId, assessId, write: $('#gWrite').checked, backup: $('#gBackup').checked });
+    ctx.toast('Saved'); if (G.connected()) gLoad().catch(console.error); ctx.render();
+  },
+  gConnect: async () => {
+    try { await G.connect(gconf().clientId); ctx.toast('Google connected'); }
+    catch (e) { console.error(e); return ctx.toast(e.userMsg || 'Google sign-in didn’t finish.'); }
+    ctx.render(); gStart().catch(console.error);
+  },
+  gDisconnect: () => { G.disconnect(); gClear(); ctx.render(); ctx.toast('Google disconnected on this device'); },
+  gRefresh: () => { gLoad().then(() => writeMarks()).catch(console.error); },
+  gBackupNow: () => backupIfDue(true),
+  matchIgnore: d => { const u = g.unmatched[+d.i]; if (!u) return; setG({ ignore: [...(gconf().ignore || []), ignoreKey(u.raw, u.cls)] }); rematch(); ctx.render(); },
 };
 function onClick(e) {
   const el = e.target.closest('[data-h]'); if (!el) return;
@@ -717,7 +1164,7 @@ const FORMS = {
   },
   note: () => {
     const text = $('#nText').value.trim(); if (!text) return $('#nText').focus();
-    put({ k: 'note', id: newId(), sid: $('#nStudent').value, subject: $('#nSubject').value, date: today(), text });
+    put({ k: 'note', id: newId(), sid: $('#nStudent').value, subject: $('#nSubject').value, date: today(), text, tag: document.querySelector('input[name="nTag"]:checked')?.value || '' });
     const keep = [$('#nStudent').value, $('#nSubject').value];
     ctx.render(); $('#nStudent').value = keep[0]; $('#nSubject').value = keep[1]; ctx.toast('Note saved');
   },
@@ -741,7 +1188,16 @@ const CHG = {
     if (t === LS_TPL && !draft.title) draft.title = 'Learning skills';
     ctx.render();
   },
-  name: (d, el) => { const s = h.entries[d.id]; if (s && s.name !== el.value.trim()) put({ ...s, name: el.value.trim() }); },
+  aka: (d, el) => { const s = h.entries[d.id]; const v = el.value.split(',').map(x => x.trim()).filter(Boolean).join(', '); if (s && (s.aka || '') !== v) { put({ ...s, aka: v }); rematch(); } },
+  profile: (d, el) => { const id = 'prof_' + d.id, p = h.entries[id] || { k: 'profile', id, sid: d.id }; if ((p[d.f] || '') !== el.value) put({ ...p, [d.f]: el.value }); },
+  starter: (d, el) => { h.starter[d.k] = el.value; },
+  matchPick: (d, el) => {
+    const u = g.unmatched[+d.i], s = h.entries[el.value]; if (!u || !s) return;
+    const names = namesOf(s).slice(1); if (!names.some(n => norm(n) === norm(u.raw))) names.push(u.raw);
+    put({ ...s, aka: names.join(', ') }); rematch(); ctx.render(); ctx.toast(`“${u.raw}” now goes to ${s.name}`);
+  },
+  gTab: (d, el) => { setG({ tabs: { ...(gconf().tabs || {}), [d.s]: el.value } }); if (G.connected()) gLoad().catch(console.error); },
+  name: (d, el) => { const s = h.entries[d.id]; if (s && s.name !== el.value.trim()) { put({ ...s, name: el.value.trim() }); if (g.state === 'ok') rematch(); } },
   cell: (d, el) => {
     const m = h.entries[h.markId]; if (!m) return;
     m.grid = m.grid || {};
@@ -779,4 +1235,4 @@ function onChange(e) {
 }
 
 // For tests only.
-export const _test = { h, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote };
+export const _test = { h, g, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote, matchName, parseAssess, copyText, exportMarks, writeMarks, backupIfDue, gLoad, markParts, hashOf };
