@@ -1,9 +1,9 @@
-import * as E from './engine.js?v=17';
-import * as S from './sync.js?v=17';
-import { fetchSheet } from './sheets.js?v=17';
-import * as T from './timetable.js?v=17';
-import * as D from './daysheet.js?v=17';
-import * as G from './guides.js?v=17';
+import * as E from './engine.js?v=18';
+import * as S from './sync.js?v=18';
+import { fetchSheet } from './sheets.js?v=18';
+import * as T from './timetable.js?v=18';
+import * as D from './daysheet.js?v=18';
+import * as G from './guides.js?v=18';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -11,7 +11,10 @@ const $ = sel => document.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let st = loadLocal();
-const ui = { tab: 'today', date: E.todayISO(), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null, moreEdit: null };
+// Saturday and Sunday never show: a weekend date moves to the weekday in that direction (Monday going forward).
+const weekdayOf = (d, dir = 1) => { while ([0, 6].includes(E.weekday(d))) d = E.addDays(d, dir); return d; };
+// The app opens on Week, Monday to Friday (his ask, Dec 11).
+const ui = { tab: 'ahead', date: weekdayOf(E.todayISO()), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null, moreEdit: null };
 let syncState = 'local';
 let pushTimer = null, shareTimer = null;
 // Undo: the saved state before each change, newest last (Ctrl+Z / Cmd+Z, or Undo on the message).
@@ -200,7 +203,7 @@ function renderHeader() {
     const isToday = ui.date === today();
     h.innerHTML = `<button data-act="day" data-n="-1" aria-label="Previous day">‹</button>
       <h1>${isToday ? 'Today · ' : ''}${esc(E.fmtDate(ui.date))}${st.cycle.on && E.dayKey(st, ui.date) ? ` · Day ${E.dayKey(st, ui.date)}` : ''}</h1>
-      ${isToday ? '' : '<button data-act="goToday">Today</button>'}
+      ${ui.date === weekdayOf(today()) ? '' : '<button data-act="goToday">Today</button>'}
       <button data-act="day" data-n="1" aria-label="Next day">›</button>`;
   } else {
     const title = { ahead: 'Week', plans: 'Lesson plans', setup: 'Setup' }[ui.tab];
@@ -387,7 +390,7 @@ function blockCard(e, date, interactive, past) {
 // ---------------- Ahead ----------------
 // The days the Week tab shows: 5 school days from ui.weekFrom (today unless moved with the arrows).
 // Or, in Mon–Fri mode, Monday to Friday of the week (next week on a weekend), school or not.
-ui.weekMode = localStorage.getItem('dayplans.weekMode') || 'next5';
+ui.weekMode = 'monfri'; // every time the app opens; the chips switch it for this visit
 function monday(d) { const wd = E.weekday(d); return E.addDays(d, wd === 0 ? 1 : wd === 6 ? 2 : 1 - wd); }
 function weekDays() {
   const from = ui.weekFrom || today();
@@ -1356,9 +1359,9 @@ function setStart(id, wholeUnit) {
 
 // ---------------- actions ----------------
 const A = {
-  tab: d => { ui.tab = d.tab; if (d.tab === 'today') ui.date = today(); render(); window.scrollTo(0, 0); },
-  day: d => { ui.date = E.addDays(ui.date, Number(d.n)); render(); },
-  goToday: () => { ui.date = today(); render(); },
+  tab: d => { ui.tab = d.tab; if (d.tab === 'today') ui.date = weekdayOf(today()); render(); window.scrollTo(0, 0); },
+  day: d => { const n = Number(d.n); ui.date = weekdayOf(E.addDays(ui.date, n), n < 0 ? -1 : 1); render(); },
+  goToday: () => { ui.date = weekdayOf(today()); render(); },
   toggle: d => { ui.open.has(d.key) ? ui.open.delete(d.key) : ui.open.add(d.key); renderSupply.snap ? renderSupply(renderSupply.snap) : render(); },
   expandAll: () => { const closed = ui.open.has('closed'); ui.open.clear(); if (!closed) ui.open.add('closed'); renderSupply(renderSupply.snap); },
   supplyCopyText: async () => { if (await copyText(D.supplyText(renderSupply.snap))) toast('Copied. Paste it anywhere.'); else toast('Could not copy on this device. Use Print instead.'); },
@@ -1411,7 +1414,7 @@ const A = {
   },
   grip: () => { if (Date.now() - (drag.endedAt || 0) > 400) toast('Hold ⠿ and drag it to another day.'); },
   openDay: d => { ui.tab = 'today'; ui.date = d.date; render(); window.scrollTo(0, 0); },
-  weekMode: d => { ui.weekMode = d.m; ui.weekFrom = null; localStorage.setItem('dayplans.weekMode', d.m); render(); },
+  weekMode: d => { ui.weekMode = d.m; ui.weekFrom = null; render(); },
   weekStep: d => {
     const n = Number(d.n), days = weekDays();
     if (!n) ui.weekFrom = null;
