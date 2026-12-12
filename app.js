@@ -1,9 +1,10 @@
-import * as E from './engine.js?v=19';
-import * as S from './sync.js?v=19';
-import { fetchSheet } from './sheets.js?v=19';
-import * as T from './timetable.js?v=19';
-import * as D from './daysheet.js?v=19';
-import * as G from './guides.js?v=19';
+import * as E from './engine.js?v=20';
+import * as S from './sync.js?v=20';
+import { fetchSheet } from './sheets.js?v=20';
+import * as T from './timetable.js?v=20';
+import * as D from './daysheet.js?v=20';
+import * as G from './guides.js?v=20';
+import * as H from './hub.js?v=20';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -190,7 +191,8 @@ function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   const main = $('#main');
   const y = window.scrollY;
-  main.innerHTML = ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup })[ui.tab]();
+  if (ui.tab !== 'hub') document.body.classList.remove('hub-wide');
+  main.innerHTML = ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup, hub: H.view })[ui.tab]();
   document.body.classList.toggle('wide', ui.tab === 'ahead' && ui.ahead === 'day');
   window.scrollTo(0, y);
 }
@@ -205,6 +207,8 @@ function renderHeader() {
       <h1>${isToday ? 'Today · ' : ''}${esc(E.fmtDate(ui.date))}${st.cycle.on && E.dayKey(st, ui.date) ? ` · Day ${E.dayKey(st, ui.date)}` : ''}</h1>
       ${ui.date === weekdayOf(today()) ? '' : '<button data-act="goToday">Today</button>'}
       <button data-act="day" data-n="1" aria-label="Next day">›</button>`;
+  } else if (ui.tab === 'hub') {
+    h.innerHTML = `<h1>${esc(H.title())}</h1>${H.headerExtra()}`;
   } else {
     const title = { ahead: 'Week', plans: 'Lesson plans', setup: 'Setup' }[ui.tab];
     h.innerHTML = `<h1>${title}</h1><span class="sync">${syncLabel()}</span>`;
@@ -1641,7 +1645,7 @@ const A = {
   sheetSync: () => syncSheet(),
   signIn: () => authDo(S.signIn), signUp: () => authDo(S.signUp),
   resetPw: async () => { try { await S.resetPw($('#email').value.trim()); toast('Password reset email sent.'); } catch (e) { toast(e.message); } },
-  signOut: async () => { await S.signOut(); syncState = 'signed-out'; render(); },
+  signOut: async () => { await H.lock(); await S.signOut(); syncState = 'signed-out'; render(); },
 };
 async function authDo(fn) {
   const email = $('#email').value.trim(), pw = $('#pw').value;
@@ -1820,7 +1824,7 @@ document.addEventListener('pointercancel', e => endDrag(e, true));
 document.addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
-  if (document.body.classList.contains('supply')) return;
+  if (document.body.classList.contains('supply') || ui.tab === 'hub') return;
   e.preventDefault(); undo();
 });
 
@@ -1836,6 +1840,8 @@ async function start() {
     return;
   }
   $('#tabs').hidden = false;
+  // Teacher hub: its own locked data, never part of the plan, supply plans or the plan backup.
+  H.init({ render, header: () => { if (ui.tab === 'hub') renderHeader(); }, toast, active: () => ui.tab === 'hub' });
   remember();
   render();
   if (S.configured()) {

@@ -250,3 +250,43 @@ tr.ds-break td { color: var(--muted); }
   body:has(.weeksheet-page) header#top, .weeknav:has(+ .noprint) { display: none !important; }
   .ws-row, .ws-head, .ws-note, .ws-pin { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Teacher hub */
+@media (min-width: 900px) { body.hub-wide main { max-width: 1280px; } }
+.hub-tabs { margin-bottom: 4px; }
+.hub-bar { margin: 2px 0 10px; }
+.hub-mini { padding: 0; }
+.hub-mini button { padding: 4px 10px; font-size: 13px; }
+.hub-code { font: 600 22px/1.4 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; background: #f2f4f7;
+  border: 1px dashed #98a2b3; border-radius: 10px; padding: 12px; margin: 10px 0; text-align: center; word-break: break-all; user-select: all; }
+.hub-name { margin-bottom: 6px; }
+.hub-name .input { margin-top: 0; }
+label.field.sub { margin: 0 0 10px 28px; }
+.input.inl { display: inline-block; width: 90px; margin: 0 0 0 6px; padding: 4px 8px; }
+.hub-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px; }
+table.hub-grid { border-collapse: separate; border-spacing: 0; font-size: 14px; min-width: 100%; }
+table.hub-grid th, table.hub-grid td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }
+table.hub-grid th { background: #f8f9fb; font-weight: 600; font-size: 13px; position: sticky; top: 0; z-index: 1; }
+table.hub-grid .sticky { position: sticky; left: 0; background: #fff; z-index: 2; max-width: 150px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
+table.hub-grid th.sticky { background: #f8f9fb; z-index: 3; }
+table.hub-grid tr.grp td { background: #eef4fb; font-weight: 600; font-size: 13px; }
+table.hub-grid td.wide, table.hub-grid th.wide { min-width: 220px; }
+table.hub-grid td.wide .hub-in { width: 100%; }
+table.hub-grid td.ctr { text-align: center; }
+table.hub-grid td.na { background: #f9fafb; }
+.hub-in { padding: 6px; border: 1px solid #cfd4dc; border-radius: 8px; background: #fff; font-size: 16px; }
+.hub-in.num { width: 76px; }
+.hub-in:disabled { background: #f2f4f7; color: #98a2b3; }
+.hub-chk { width: 22px; height: 22px; }
+.pctv { margin-left: 4px; }
+.nowrap { white-space: nowrap; }
+tr.coded td { background: #fafafa; }
+tr.code-ABS td.sticky, td.code-ABS { color: var(--bad); }
+tr.code-AWT td.sticky, td.code-AWT { color: var(--warn); }
+tr.code-EXC td.sticky, td.code-EXC { color: var(--muted); }
+.code-tag { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.code-tag.code-ABS { background: var(--badbg); color: var(--bad); }
+.code-tag.code-AWT { background: var(--warnbg); color: var(--warn); }
+.hub-follow summary { cursor: pointer; }
+.hub-follow .list { margin: 8px 0 0; }
+.hub-overview a { text-decoration: none; }
