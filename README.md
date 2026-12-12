@@ -86,13 +86,34 @@ The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and wo
 3. Add your class lists (one name box per student; first name and last initial is plenty).
 4. **Marks → + Add new mark**: pick the subject and class, then how it's marked (score, level, rubric criteria, checklist, comment; mix them). Codes Absent, Excused and Awaiting stay out of the class average. Save a setup as a template to reuse it.
 5. For learning skills, pick the built-in **Learning skills (E, G, S, N)** template. It lists the six skills and marks each one E, G, S or N. Any mark can use that scale by choosing it under **Scale for levels and rubrics**.
+6. **Students** opens a page for each student: profile boxes (strengths, interests, how they learn best, goals), every mark and observation by subject and unit, and **📋 Copy all** (all subjects or one) to paste into your board's Gemini or Claude. **🖨 Print view** prints the same.
+7. **Quick notes** can carry an optional colour tag: Observation (blue), Conversation (green) or Product (orange). Tap a note's tag to change it.
+8. **⬇ Spreadsheet** on Marks (or **Export marks** in ⚙ Hub) downloads a CSV that opens in Sheets or Excel.
 
 How it's kept safe:
 
 - Everything in the hub is locked (AES-256) on your device with a key made from your passphrase before it syncs. Firebase only ever stores scrambled text.
 - Each device asks for the passphrase once, then stays unlocked until you press **🔒 Lock** or sign out.
 - Hub data never goes into supply plans, day sheets or the planner's own data.
-- **⚙ Hub** has a locked backup download, passphrase change and a new recovery code.
+- **⚙ Hub** has a locked backup download, passphrase change and a new recovery code. Drive backups (step 6) are the same locked file.
+
+## 6. Connect your Google sheets (optional, once)
+
+With this, the hub shows your **Observation Tracker** and **Assessment** sheets beside hub marks, writes each new hub mark into the Assessment sheet as new columns at the end of the subject's tab, and saves a locked backup to your Drive once a day. Sheet data is read fresh each visit and kept in memory only: it is never synced or stored by the hub.
+
+Google needs a "client ID" for the site. You make it once, free, in your **personal** Google account:
+
+1. Go to **console.cloud.google.com**, signed in to your personal account. Top bar → project picker → **New project**, name it `Day Plans Hub` → **Create**, then select it.
+2. **APIs & Services → Library**: search **Google Sheets API** → **Enable**. Back to Library: **Google Drive API** → **Enable**.
+3. **APIs & Services → OAuth consent screen** (may be called **Google Auth Platform**) → **Get started**. App name `Day Plans Hub`, your email for support and contact, Audience **External** → **Create**.
+4. Under **Audience** (or **Test users**), **Add users** → your own Gmail address → **Save**. Leave it in **Testing**.
+5. Under **Data access** (or **Scopes**) → **Add or remove scopes** → tick `.../auth/spreadsheets` and `.../auth/drive.file` → **Update** → **Save**.
+6. **Clients** (or **Credentials → Create credentials → OAuth client ID**) → type **Web application**, name `Day Plans`. Under **Authorized JavaScript origins** add `https://gdrutz-blip.github.io` (no slash at the end). No redirect URIs needed. **Create**, then copy the **Client ID** (it ends in `.apps.googleusercontent.com`).
+7. In the planner: **🔐 Hub → ⚙ Hub → Google**. Paste the client ID, paste the full links to your Observation Tracker and Assessment sheets, choose the two ticks, **Save**, then **Connect Google**.
+8. Google will say **"Google hasn't verified this app"**. That's expected for your own test app: **Continue**, then allow access to Sheets and to files this app makes in Drive.
+9. Check the **subject → tab** list (for example Phys Ed → Gym) and fix any pairing that's wrong. Names that don't match a hub student show under **names in your sheets to match** (on Students): pick who it is, or **Not one of mine**.
+
+Sign-in to Google lasts about an hour; tap **Connect Google** again when it asks. Marks made while disconnected wait and are written the next time you connect. Google only lets the hub touch the sheets you open with it and the backup files it makes itself (Drive access is limited to files this app creates).
 
 ## Privacy
 
