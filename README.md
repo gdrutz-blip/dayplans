@@ -77,8 +77,24 @@ Without this step, each device keeps its own ticks. To sync them:
 
 The free Spark plan is far more than one teacher needs.
 
+## 5. Teacher hub (marks, class lists, quick notes)
+
+The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and works with the same sign-in. Nothing extra to set up in Firebase: the rules from step 4 already cover it.
+
+1. Open **Hub**, pick a passphrase (10 characters or more) and type it twice.
+2. Write down or print the **recovery code**. It is the only way back in if you forget the passphrase.
+3. Add your class lists (one name box per student; first name and last initial is plenty).
+4. **Marks → + Add new mark**: pick the subject and class, then how it's marked (score, level, rubric criteria, checklist, comment; mix them). Codes Absent, Excused and Awaiting stay out of the class average. Save a setup as a template to reuse it.
+
+How it's kept safe:
+
+- Everything in the hub is locked (AES-256) on your device with a key made from your passphrase before it syncs. Firebase only ever stores scrambled text.
+- Each device asks for the passphrase once, then stays unlocked until you press **🔒 Lock** or sign out.
+- Hub data never goes into supply plans, day sheets or the planner's own data.
+- **⚙ Hub** has a locked backup download, passphrase change and a new recovery code.
+
 ## Privacy
 
-- No student names or personal information go in the app, the Sheet or supply links.
+- No student names or personal information go in the planner, the Sheet or supply links. Student names and marks live only in the Teacher hub, locked before they leave your device.
 - The app stores only lesson text and links. Links still need whatever sign-in the file needs.
 - Supply links made without sync carry the plan inside the link itself. With sync on, you can keep one live link that updates itself.
