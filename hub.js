@@ -7,9 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=23';
-import * as E from './engine.js?v=23';
-import * as G from './google.js?v=23';
+import * as S from './sync.js?v=24';
+import * as E from './engine.js?v=24';
+import * as G from './google.js?v=24';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
@@ -199,6 +199,8 @@ export function init(c) {
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);
   document.addEventListener('submit', onSubmit);
+  document.addEventListener('input', onQuickInput);
+  document.addEventListener('keydown', onQuickKey);
 }
 async function onUser(u) {
   if (u && h.user && u.uid === h.user.uid && h.ringState !== 'error') return; // same person again: nothing to do
@@ -842,7 +844,7 @@ function viewMark() {
   const lvlSel = (v, attrs) => `<select class="hub-in" ${attrs}><option value=""></option>${scaleOf(how).map(l => `<option ${l === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const row = s => {
     const c = m.grid?.[s.id] || {}, dis = c.code ? 'disabled' : '', a = f => `data-hchg="cell" data-s="${s.id}" data-f="${f}" ${dis}`;
-    let r = `<tr class="${c.code ? 'coded code-' + c.code : ''}"><td class="sticky">${esc(s.name)}</td>
+    let r = `<tr class="${c.code ? 'coded code-' + c.code : ''}" data-row="${s.id}"><td class="sticky">${esc(s.name)}</td>
       <td><select class="hub-in code-sel" data-hchg="cell" data-s="${s.id}" data-f="code"><option value=""></option>${Object.entries(CODES).map(([k, t]) => `<option value="${k}" ${c.code === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td>`;
     if (how.score) r += `<td class="nowrap"><input class="hub-in num" type="number" inputmode="decimal" step="any" min="0" value="${esc(c.score ?? '')}" ${a('score')}>${how.score.out != 100 ? `<span class="small muted pctv">${c.score !== '' && c.score != null ? pct(c.score, how.score.out) + '%' : ''}</span>` : ''}</td>`;
     crit.forEach(k => { r += `<td>${lvlSel(c.rub?.[k.id] || '', a('rub') + ` data-r="${k.id}"`)}</td>`; });
@@ -857,10 +859,132 @@ function viewMark() {
     <div class="small muted">${esc(m.subject)} · ${esc((m.classes || []).join(', '))} · ${esc(fmt(m.date))} · ${esc(howText(how))}${m.exp ? ` · ${esc(m.exp)}` : ''}</div>
     <div class="small" id="hubCounts">${countsLine(n)}</div></div>
     <p class="small muted pad" style="padding-top:0;padding-bottom:6px">Blank means not marked yet. Absent and Awaiting show under Follow up. Excused is left out of the average. Everything saves as you go.</p>
+    ${groups.length ? quickBox(m) : ''}
     <div class="hub-scroll"><table class="hub-grid"><thead><tr>${head.join('')}</tr></thead>
     <tbody>${groups.map(([c, list]) => (groups.length > 1 ? `<tr class="grp"><td class="sticky">${esc(c)}</td><td colspan="${head.length - 1}"></td></tr>` : '') + list.map(row).join('')).join('')}</tbody></table></div>
     ${groups.length ? '' : '<div class="empty">No students in these classes yet. Add them in Class lists.</div>'}`;
 }
+// Quick entry: type the first letters of a name, then the mark, then Enter.
+const quick = { sel: 0, log: [], markId: null, f: null };
+const squash = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z]/g, '');
+function quickFields(m) {
+  const how = m.how || {}, out = [];
+  if (how.score) out.push({ f: 'score', label: how.score.out == 100 ? 'Percent' : `Score /${how.score.out}` });
+  if (how.level) out.push({ f: 'level', label: how.rubric?.length ? 'Overall level' : 'Level' });
+  (how.rubric || []).forEach(r => out.push({ f: 'rub', r: r.id, label: r.name }));
+  if (how.comment) out.push({ f: 'comment', label: 'Comment' });
+  return out;
+}
+const fieldKey = x => x.f + (x.r ? ':' + x.r : '');
+function quickField(m) {
+  const list = quickFields(m);
+  if (quick.markId !== m.id) { quick.markId = m.id; quick.f = null; quick.log = []; quick.sel = 0; }
+  return list.find(x => fieldKey(x) === quick.f) || list[0];
+}
+// "al 37", "al37", "alexr 4+", "al abs" -> name letters and the value
+function quickParse(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/^([^\s\d]+)\s*(.*)$/) || ['', '', t];
+  return { q: squash(m[1]), v: m[2].trim() };
+}
+function quickMatches(m, q) {
+  if (!q) return [];
+  const kids = (m.classes || []).flatMap(c => students(c));
+  return kids.filter(s => namesOf(s).some(n => squash(n).startsWith(q)));
+}
+// The student picked: unmarked ones first, then arrow keys move along the list.
+function quickOrder(m, list) {
+  const f = quickField(m), has = s => { const c = m.grid?.[s.id]; return !!(c && (c.code || (f && quickVal(m, c, f) !== ''))); };
+  return [...list.filter(s => !has(s)), ...list.filter(has)];
+}
+function quickVal(m, c, f) {
+  if (!c) return '';
+  if (c.code) return CODES[c.code];
+  if (f.f === 'score') return c.score === '' || c.score == null ? '' : (m.how.score.out == 100 ? `${c.score}%` : `${c.score}/${m.how.score.out}`);
+  if (f.f === 'level') return c.level || '';
+  if (f.f === 'rub') return c.rub?.[f.r] || '';
+  if (f.f === 'comment') return c.comment || '';
+  return '';
+}
+const CODE_WORDS = { ab: 'ABS', abs: 'ABS', absent: 'ABS', ex: 'EXC', exc: 'EXC', excused: 'EXC', aw: 'AWT', awt: 'AWT', awaiting: 'AWT' };
+// What the typed value means for this field: { code } or { val } or { err }
+function quickValue(m, f, v) {
+  const code = CODE_WORDS[v.toLowerCase()];
+  if (code) return { code };
+  if (!v) return { err: 'Type the mark after the name.' };
+  if (f.f === 'score') {
+    const out = m.how.score.out, num = v.replace(/%$/, '').replace(new RegExp('\\s*/\\s*' + out + '$'), '');
+    if (!/^\d+(\.\d+)?$/.test(num)) return { err: `“${v}” isn’t a number.` };
+    const n = Number(num);
+    return { val: n, warn: n > out ? `That’s more than ${out}.` : '' };
+  }
+  if (f.f === 'level' || f.f === 'rub') {
+    const want = v.replace(/\s+/g, '').toUpperCase(), lv = scaleOf(m.how).find(l => l.toUpperCase() === want);
+    return lv ? { val: lv } : { err: `Use one of ${scaleOf(m.how).join(' ')}.` };
+  }
+  return { val: v };
+}
+function quickBox(m) {
+  const list = quickFields(m), f = quickField(m);
+  if (!f) return '';
+  return `<div class="card hub-quick"><form data-hform="quick" autocomplete="off" class="row wrap">
+    <label class="field grow" style="margin:0">Quick entry: first letters of a name, the mark, then Enter
+      <input id="hubQuick" class="input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="${f.f === 'score' ? 'al 37' : f.f === 'comment' ? 'al Great work' : 'al 3+'}"></label>
+    ${list.length > 1 ? `<label class="field" style="margin:0">Goes into<select id="hubQuickF" class="hub-in" data-hchg="quickF">${list.map(x => `<option value="${esc(fieldKey(x))}" ${fieldKey(x) === fieldKey(f) ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>` : ''}
+    </form>
+    <div id="hubQuickOut" class="small hub-quick-out">${quickHint(m)}</div>
+    <div id="hubQuickLog" class="small muted">${quickLogHtml()}</div></div>`;
+}
+const quickHint = m => `Type a few letters of a name. Up and down arrows pick between names that match. Type abs, exc or awt for Absent, Excused or Awaiting.`;
+const quickLogHtml = () => quick.log.slice(0, 5).map(x => `✓ ${esc(x)}`).join('<br>');
+function quickPreview() {
+  const m = h.entries[h.markId], inp = $('#hubQuick'), out = $('#hubQuickOut'); if (!m || !inp || !out) return;
+  const { q, v } = quickParse(inp.value), f = quickField(m);
+  if (!q) { out.innerHTML = quickHint(m); return; }
+  const list = quickOrder(m, quickMatches(m, q));
+  if (!list.length) { out.innerHTML = `<span class="warn">No student starts with “${esc(q)}”.</span>`; return; }
+  quick.sel = Math.min(Math.max(quick.sel, 0), list.length - 1);
+  const s = list[quick.sel], now = quickVal(m, m.grid?.[s.id], f), val = v ? quickValue(m, f, v) : null;
+  let line = `<b>${esc(s.name)}</b>${(m.classes || []).length > 1 ? ` <span class="muted">${esc(s.cls)}</span>` : ''}`;
+  if (val?.err) line += ` · <span class="warn">${esc(val.err)}</span>`;
+  else if (val) line += ` → <b>${esc(val.code ? CODES[val.code] : f.f === 'score' ? (m.how.score.out == 100 ? val.val + '%' : `${val.val}/${m.how.score.out} (${pct(val.val, m.how.score.out)}%)`) : val.val)}</b>${val.warn ? ` <span class="warn">${esc(val.warn)}</span>` : ''}`;
+  if (now) line += ` <span class="muted">(now ${esc(now)}${val && !val.err ? ', Enter replaces it' : ''})</span>`;
+  if (list.length > 1) line += `<div class="muted">Also: ${list.filter((x, i) => i !== quick.sel).slice(0, 6).map(x => esc(x.name)).join(', ')}${list.length > 7 ? '…' : ''}</div>`;
+  out.innerHTML = line;
+}
+// Put the value into the grid's own control, so it saves exactly as if typed there.
+function quickSet(m, s, f, val) {
+  const row = document.querySelector(`tr[data-row="${s.id}"]`); if (!row) return false;
+  const codeSel = row.querySelector('[data-f="code"]');
+  const fire = el => CHG.cell({ ...el.dataset }, el);
+  if (val.code) { codeSel.value = val.code; fire(codeSel); }
+  else {
+    if (codeSel.value) { codeSel.value = ''; fire(codeSel); }
+    const el = row.querySelector(`[data-hchg="cell"][data-f="${f.f}"]${f.r ? `[data-r="${f.r}"]` : ''}`); if (!el) return false;
+    el.value = val.val; fire(el);
+  }
+  row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
+  return true;
+}
+function quickEnter() {
+  const m = h.entries[h.markId], inp = $('#hubQuick'); if (!m || !inp) return;
+  const { q, v } = quickParse(inp.value), f = quickField(m);
+  const list = quickOrder(m, quickMatches(m, q));
+  if (!q || !list.length) return quickPreview();
+  const s = list[Math.min(quick.sel, list.length - 1)], val = quickValue(m, f, v);
+  if (val.err) return quickPreview();
+  if (!quickSet(m, s, f, val)) return;
+  quick.log.unshift(`${s.name}: ${quickVal(m, m.grid?.[s.id], f)}`);
+  inp.value = ''; quick.sel = 0;
+  const log = $('#hubQuickLog'); if (log) log.innerHTML = quickLogHtml();
+  quickPreview(); inp.focus();
+}
+function onQuickKey(e) {
+  if (e.target?.id !== 'hubQuick') return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); quick.sel += e.key === 'ArrowDown' ? 1 : -1; if (quick.sel < 0) quick.sel = 0; quickPreview(); }
+}
+function onQuickInput(e) { if (e.target?.id === 'hubQuick') { quick.sel = 0; quickPreview(); } }
+
 const countsLine = n => [`${n.marked}/${n.total} marked`, n.ABS && `${n.ABS} Absent`, n.AWT && `${n.AWT} Awaiting`, n.EXC && `${n.EXC} Excused`, n.avg != null && `class average ${n.avg}%`].filter(Boolean).join(' · ');
 
 function viewMarkSetup() {
@@ -1120,6 +1244,7 @@ function onClick(e) {
 }
 
 const FORMS = {
+  quick: () => quickEnter(),
   create: () => { const p1 = $('#hp1').value, p2 = $('#hp2').value; return busy('Locking…', async () => {
     checkNewPass(p1, p2);
     const raw = rand(32), code = makeCode(), key = await useKey(raw);
@@ -1178,6 +1303,7 @@ function onSubmit(e) {
 }
 
 const CHG = {
+  quickF: (d, el) => { quick.f = el.value; const m = h.entries[h.markId]; const f = m && quickField(m); const inp = $('#hubQuick'); if (inp && f) inp.placeholder = f.f === 'score' ? 'al 37' : f.f === 'comment' ? 'al Great work' : 'al 3+'; quickPreview(); inp?.focus(); },
   codeSaved: (d, el) => { const b = $('#hubFinish'); if (b) b.disabled = !el.checked; },
   useTpl: (d, el) => {
     const t = el.value === LS_TPL.id ? LS_TPL : h.entries[el.value]; if (!t || !draft) return;
@@ -1237,4 +1363,4 @@ function onChange(e) {
 }
 
 // For tests only.
-export const _test = { h, g, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote, matchName, parseAssess, copyText, exportMarks, writeMarks, backupIfDue, gLoad, markParts, hashOf };
+export const _test = { quick, quickParse, h, g, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote, matchName, parseAssess, copyText, exportMarks, writeMarks, backupIfDue, gLoad, markParts, hashOf };
