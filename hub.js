@@ -1,4 +1,4 @@
-// Teacher hub: class lists, marks and quick notes, behind your sign-in and a passphrase.
+// Teacher hub: class lists, marks, quick notes, parent contacts and conference notes, behind your sign-in and a passphrase.
 //
 // How it stays private:
 // - A random 256-bit hub key locks every entry (AES-GCM) on this device before it is saved or synced.
@@ -7,9 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=24';
-import * as E from './engine.js?v=24';
-import * as G from './google.js?v=24';
+import * as S from './sync.js?v=25';
+import * as E from './engine.js?v=25';
+import * as G from './google.js?v=25';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
@@ -51,6 +51,7 @@ const h = {
   view: 'marks', subject: null, cls: '', markId: null, editSetup: false, marksView: 'list', notesCls: '',
   listCls: '', syncErr: false, needRender: false, newRow: null,
   sid: null, scope: '', stuCls: '', from: 'students', starter: {},
+  parCls: '', parSid: '', editContact: null, confCls: '', round: null, withParents: false,
 };
 // What the hub read from your Google Sheets. Kept in memory only: shown, never saved or synced.
 const g = { state: 'off', err: '', at: 0, obs: [], review: 0, title: {}, tabs: [], assess: {}, unmatched: [], writing: false, writeErr: '', backing: false };
@@ -232,6 +233,7 @@ async function unlocked(key, keep = true) {
   if (h.bad) console.warn(h.bad + ' hub entries could not be opened with this key');
   startWatch();
   if (G.connected() && gconf().clientId) gStart().catch(console.error);
+  if (!ctx.active() && followUpsDue()) ctx.renderOther?.(); // so Today can show follow-ups due
 }
 export async function lock() {
   S.hubUnwatch();
@@ -568,7 +570,7 @@ const lineOf = x => x.kind === 'mark'
   ? `${x.date || ''} · Mark: ${x.title}${x.tag ? ` (${x.tag})` : ''} · ${x.value}`
   : `${x.date || ''} · ${x.src === 'tracker' ? 'Observation (tracker)' : x.tag ? OCP[x.tag][0] : 'Note'}${x.exp ? ` · ${x.exp}` : ''}: ${x.text}`;
 const starterFor = scope => `Here is Grade 8 ${scope ? scope.toLowerCase() + ' ' : ''}evidence for one student. Write a short learning profile.`;
-function copyText(sid, scope) {
+function copyText(sid, scope, withParents = h.withParents) {
   const s = h.entries[sid], prof = profileOf(sid), ev = evidence(sid, scope);
   const lines = [h.starter[sid + '|' + scope] ?? starterFor(scope), '', `Student: ${s.name} (${s.cls})`, `Subjects: ${scope || 'all'}`];
   const p = PROFILE.filter(([k]) => prof[k]);
@@ -580,6 +582,7 @@ function copyText(sid, scope) {
     byUnit(sec.timeline).forEach(([u, list]) => { if (u) lines.push(`Unit: ${u}`); list.forEach(x => lines.push('- ' + lineOf(x))); });
   });
   if (!ev.some(sec => sec.sheet.length || sec.timeline.length)) lines.push('', `No ${scope ? scope + ' ' : ''}marks or observations yet.`);
+  if (withParents) lines.push(...parentLines(sid));
   return lines.join('\n');
 }
 
@@ -605,17 +608,19 @@ function viewStudent() {
   const secs = ev.map(sec => `<div class="card"><h3>${esc(sec.subject || 'General notes')}</h3>
     ${sec.sheet.length ? `<details><summary class="small"><b>${sec.sheet.length}</b> from your Assessment sheet (${esc(sec.sheetTab)} tab)</summary><div class="small">${sec.sheet.map(x => `<div class="row"><span class="grow">${esc(x.title)} <span class="muted">${esc(x.sub)}</span></span><b>${esc(x.value)}</b></div>`).join('')}</div></details>` : ''}
     ${byUnit(sec.timeline).map(([u, list]) => (u ? `<div class="section-title" style="margin-left:0">${esc(u)}</div>` : '') + list.map(item).join('')).join('') || (sec.sheet.length ? '' : '<p class="small muted">Nothing yet.</p>')}</div>`).join('');
-  return `<div class="card"><div class="row"><button class="btn ghost sm" data-h="view" data-v="${h.from === 'marks' ? 'marks' : 'students'}">‹ ${h.from === 'marks' ? 'Marks' : 'Students'}</button></div>
+  return `<div class="card"><div class="row"><button class="btn ghost sm" data-h="view" data-v="${BACK[h.from] ? h.from : 'students'}">‹ ${BACK[h.from] || 'Students'}</button></div>
     <h3 style="margin-top:6px">${esc(s.name)} <span class="small muted">${esc(s.cls)}</span></h3>
     <label class="field">Other names in your sheets (optional, separated by commas)<input class="input" value="${esc(s.aka || '')}" data-hchg="aka" data-id="${s.id}" placeholder="Alexander, Alex Rogers"></label></div>
     <details class="card" ${PROFILE.some(([k]) => prof[k]) ? '' : 'open'}><summary><b>Profile</b></summary>
       ${PROFILE.map(([k, t]) => `<label class="field">${t}<textarea rows="2" data-hchg="profile" data-id="${s.id}" data-f="${k}">${esc(prof[k] || '')}</textarea></label>`).join('')}
       <p class="small muted">Fill these in yourself, or paste back a draft you made from Copy all.</p></details>
+    ${familyCard(s)}
     <div class="chips"><button class="${!scope ? 'on' : ''}" data-h="scope" data-s="">All subjects</button>${settings().subjects.map(x => `<button class="${x === scope ? 'on' : ''}" data-h="scope" data-s="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <div class="card"><h3>Copy all</h3>
       <label class="field">Starter line (edit it if you like)<textarea rows="2" data-hchg="starter" data-k="${esc(key)}">${esc(h.starter[key] ?? starterFor(scope))}</textarea></label>
+      <label class="check"><input type="checkbox" data-hchg="withParents" ${h.withParents ? 'checked' : ''}> Include parent contacts and conference notes</label>
       <div class="row wrap"><button class="btn primary" data-h="copyAll">📋 Copy all${scope ? ' ' + esc(scope) : ''}</button><button class="btn" data-h="printStudent">🖨 Print view</button></div>
-      <p class="small muted">Copies the starter line, the profile, every mark with its date and type, observations and your notes, grouped by subject and unit, oldest to newest. Paste it into the board’s Gemini or Claude. The name is copied as you typed it.</p></div>
+      <p class="small muted">Copies the starter line, the profile, every mark with its date and type, observations and your notes, grouped by subject and unit, oldest to newest. Parent contacts and conference notes go in only when the box above is ticked. Paste it into the board’s Gemini or Claude. The name is copied as you typed it.</p></div>
     ${g.state === 'ok' ? '' : `<p class="small muted pad">${gconf().clientId ? 'Connect Google to see your sheets here too.' : 'Your Observation Tracker and Assessment sheet show here once Google is set up (⚙ Hub → Google).'}</p>`}
     ${secs || `<div class="empty">Nothing for ${esc(s.name)}${scope ? ' in ' + esc(scope) : ''} yet.</div>`}`;
 }
@@ -707,11 +712,12 @@ export function view() {
   if (h.ringState === 'error') return `<div class="card"><h3>Can’t reach your hub</h3><p>Check the internet connection, then try again.</p><button class="btn" data-h="retry">Try again</button></div>`;
   if (!h.ring) return viewFirstSetup();
   if (!h.key) return h.mode === 'recover' ? viewRecover() : viewUnlock();
-  const tabs = [['marks', 'Marks'], ['students', 'Students'], ['classes', 'Class lists'], ['notes', 'Quick notes'], ['settings', '⚙ Hub']];
-  const cur = h.view === 'mark' ? 'marks' : h.view === 'student' ? (h.from === 'marks' ? 'marks' : 'students') : h.view;
+  const due = followUpsDue();
+  const tabs = [['marks', 'Marks'], ['students', 'Students'], ['parents', `Parents${due ? ` (${due})` : ''}`], ['confs', 'Conferences'], ['classes', 'Class lists'], ['notes', 'Quick notes'], ['settings', '⚙ Hub']];
+  const cur = h.view === 'mark' ? 'marks' : h.view === 'student' ? (BACK[h.from] ? h.from : 'students') : h.view === 'conf' ? 'confs' : h.view;
   let html = `<div class="chips hub-tabs">${tabs.map(([v, t]) => `<button class="${cur === v ? 'on' : ''}" data-h="view" data-v="${v}">${t}</button>`).join('')}</div>`;
   if (h.bad) html += `<div class="banner warn">${h.bad} saved item${h.bad > 1 ? 's' : ''} could not be opened on this device.</div>`;
-  html += ({ marks: viewMarks, mark: viewMark, classes: viewClasses, notes: viewNotes, settings: viewSettings, students: viewStudents, student: viewStudent })[h.view]();
+  html += ({ marks: viewMarks, mark: viewMark, classes: viewClasses, notes: viewNotes, settings: viewSettings, students: viewStudents, student: viewStudent, parents: viewParents, confs: viewConfs, conf: viewConf })[h.view]();
   return html;
 }
 const errBox = () => (h.err ? `<div class="banner bad">${esc(h.err)}</div>` : '');
@@ -1130,6 +1136,206 @@ function viewSettings() {
       <button class="btn" data-h="exportAll">⬇ All subjects, all classes</button></div>`;
 }
 
+// ---------------- parent contacts and conference notes (phase 3) ----------------
+// Entries: 'contact' (one call, email or meeting), 'fam_<sid>' (who to contact),
+// 'confev' (a round of conferences), 'conf_<round>_<sid>' (one student's conference page).
+const WAYS = ['Call', 'Email', 'Meeting', 'Message', 'Note home', 'In person'];
+const CONF_STATUS = { booked: ['Booked', 'blue'], came: ['Came', 'green'], missed: ['Didn’t come', 'orange'], moved: ['Moved', 'none'] };
+const CONF_FIELDS = [
+  ['shared', 'What they showed and talked about', 'Their lab write-up, the Lottery response, a math game'],
+  ['strengths', 'Strengths you named', ''],
+  ['next', 'Next steps or a goal', ''],
+  ['family', 'What the family said or asked', ''],
+  ['notes', 'Other notes', ''],
+];
+const BACK = { marks: 'Marks', students: 'Students', parents: 'Parents', confs: 'Conferences', notes: 'Quick notes' };
+const newest = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.t || 0) - (a.t || 0);
+const live = sid => !!(h.entries[sid] && !h.entries[sid].gone);
+function familyOf(sid) { return h.entries['fam_' + sid] || {}; }
+const contactsOf = sid => all('contact').filter(c => c.sid === sid).sort(newest);
+function confRounds() { return all('confev').sort((a, b) => (b.made || 0) - (a.made || 0)); }
+function curRound() { const r = confRounds(); return r.find(x => x.id === h.round) || r[0] || null; }
+const confId = (ev, sid) => 'conf_' + ev + '_' + sid;
+const confOf = (ev, sid) => h.entries[confId(ev, sid)];
+function roundName() { const d = E.parseISO(today()); return `${d.getMonth() >= 7 ? 'Fall' : 'Spring'} conferences ${d.getFullYear()}`; }
+const confHasNotes = c => !!(c && (CONF_FIELDS.some(([k]) => String(c[k] || '').trim()) || c.who || c.follow));
+const contactLine = c => `${c.way || 'Contact'}${c.with ? ' with ' + c.with : ''}${c.dir === 'in' ? ' · they reached out' : ''}`;
+const timeText = t => { if (!t) return ''; const [hh, mm] = t.split(':').map(Number); return isNaN(hh) ? t : `${hh % 12 || 12}:${String(mm || 0).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`; };
+const statusChip = st => (CONF_STATUS[st] ? `<span class="ocp ocp-${CONF_STATUS[st][1]}">${CONF_STATUS[st][0]}</span>` : '');
+
+// Every open follow-up, from contacts and conference pages, soonest first.
+function followUps() {
+  const out = [];
+  all('contact').forEach(c => { if (c.follow && !c.done && live(c.sid)) out.push({ id: c.id, sid: c.sid, date: c.follow, what: c.followText || c.about || `${c.way || 'Contact'} follow-up` }); });
+  all('conf').forEach(c => { if (c.follow && !c.done && live(c.sid)) out.push({ id: c.id, sid: c.sid, date: c.follow, what: c.followText || `${h.entries[c.ev]?.name || 'Conference'} follow-up` }); });
+  return out.sort((a, b) => a.date.localeCompare(b.date) || nameOf(a.sid).localeCompare(nameOf(b.sid)));
+}
+// Count only (no names), so the Today page can show it.
+export function followUpsDue() { if (!h.key) return 0; const t = today(); return followUps().filter(f => f.date <= t).length; }
+
+function contactItem(c, withName) {
+  return `<div class="item"><div class="when">${esc(fmt(c.date))}</div><div class="grow">
+    ${withName ? `<a href="#" data-h="openStudent" data-id="${c.sid}" data-from="parents"><b>${esc(nameOf(c.sid))}</b></a> · ` : ''}<span class="small">${esc(contactLine(c))}</span>
+    ${c.about ? `<div><b>${esc(c.about)}</b></div>` : ''}${c.text ? `<div class="note">${esc(c.text)}</div>` : ''}
+    ${c.follow ? `<div class="small ${c.done ? 'muted' : 'pf-open'}">${c.done ? '✓ Followed up' : 'Follow up ' + esc(fmt(c.follow))}${c.followText ? ': ' + esc(c.followText) : ''}</div>` : ''}</div>
+    <button class="btn ghost sm" data-h="editContact" data-id="${c.id}">Edit</button>
+    <button class="btn ghost sm danger" data-h="rmContact" data-id="${c.id}" aria-label="Delete contact">✕</button></div>`;
+}
+function followCard(cls) {
+  const t = today(), fu = followUps().filter(f => !cls || h.entries[f.sid]?.cls === cls);
+  if (!fu.length) return '';
+  return `<div class="card hub-pf"><h3>Follow-ups</h3>${fu.map(f => `<div class="row pf-row ${f.date < t ? 'late' : f.date === t ? 'due' : ''}">
+    <span class="when">${f.date < t ? 'Was due ' + esc(fmt(f.date)) : f.date === t ? 'Today' : esc(fmt(f.date))}</span>
+    <span class="grow"><a href="#" data-h="openStudent" data-id="${f.sid}" data-from="parents"><b>${esc(nameOf(f.sid))}</b></a> <span class="small muted">${esc(h.entries[f.sid]?.cls || '')}</span><br><span class="small">${esc(f.what)}</span></span>
+    <button class="btn sm" data-h="followDone" data-id="${f.id}">✓ Done</button></div>`).join('')}</div>`;
+}
+function viewParents() {
+  const cl = settings().classes;
+  const e = h.editContact && h.entries[h.editContact];
+  if (e && h.entries[e.sid]) h.parCls = h.entries[e.sid].cls;
+  if (!cl.includes(h.parCls)) h.parCls = cl[0];
+  const list = students(h.parCls), pick = e ? e.sid : h.parSid;
+  const form = list.length ? `<form class="card" data-hform="contact" id="hubContact">
+    <h3>${e ? 'Edit this contact' : 'Log a contact'}</h3>
+    <div class="row wrap"><label class="field grow">Student<select id="cStudent">${list.map(s => `<option value="${s.id}" ${pick === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      <label class="field">Date<input id="cDate" type="date" class="input" value="${esc(e?.date || today())}"></label></div>
+    <div class="row wrap"><label class="field">How<select id="cWay">${WAYS.map(w => `<option ${(e?.way || 'Call') === w ? 'selected' : ''}>${w}</option>`).join('')}</select></label>
+      <label class="field grow">With<input id="cWith" class="input" value="${esc(e?.with || '')}" placeholder="Mom, Dad, Grandma"></label></div>
+    <div class="field">Who reached out<div class="chips ocp-pick"><label class="ocp-opt"><input type="radio" name="cDir" value="out" ${e?.dir !== 'in' ? 'checked' : ''}> I did</label><label class="ocp-opt"><input type="radio" name="cDir" value="in" ${e?.dir === 'in' ? 'checked' : ''}> They did</label></div></div>
+    <label class="field">About<input id="cAbout" class="input" value="${esc(e?.about || '')}" placeholder="Missing math work, a great week in drama"></label>
+    <label class="field">What was said<textarea id="cText" rows="3">${esc(e?.text || '')}</textarea></label>
+    <div class="row wrap"><label class="field">Follow up on (optional)<input id="cFollow" type="date" class="input" value="${esc(e?.follow || '')}"></label>
+      <label class="field grow">What to follow up<input id="cFollowText" class="input" value="${esc(e?.followText || '')}" placeholder="Check the missing work came in"></label></div>
+    ${e?.follow ? `<label class="check"><input type="checkbox" id="cDone" ${e.done ? 'checked' : ''}> Followed up</label>` : ''}
+    <div class="row wrap"><button class="btn primary" type="submit">${e ? 'Save changes' : 'Save contact'}</button>${e ? '<button class="btn ghost" type="button" data-h="cancelContact">Cancel</button>' : ''}</div>
+    <p class="small muted">Locked like the rest of the hub. Leave out medical or IEP details.</p></form>`
+    : `<div class="card"><p>Add students to ${esc(h.parCls)} in Class lists first.</p></div>`;
+  const cs = all('contact').filter(c => h.entries[c.sid]?.cls === h.parCls).sort(newest);
+  return followCard('') + classChips(h.parCls, 'parCls', false) + form +
+    (cs.length ? `<div class="section-title">${esc(h.parCls)} contacts, newest first</div><div class="list">${cs.map(c => contactItem(c, true)).join('')}</div>
+      <div class="row wrap pad"><button class="btn" data-h="exportContacts">⬇ ${esc(h.parCls)} contacts (.csv)</button></div>`
+      : `<div class="empty">No contacts logged for ${esc(h.parCls)} yet.</div>`);
+}
+
+// Students in a round, booked ones by date and time first, then the rest in class order.
+function confOrder(r, cls) {
+  const list = students(cls).map(s => ({ s, c: confOf(r.id, s.id) || {} }));
+  const slot = x => (x.c.date || '') + ' ' + (x.c.time || '');
+  return list.sort((a, b) => {
+    const A = a.c.time || a.c.date, B = b.c.time || b.c.date;
+    if (A && B) return slot(a).localeCompare(slot(b));
+    return A ? -1 : B ? 1 : 0;
+  });
+}
+function viewConfs() {
+  const rounds = confRounds();
+  const startForm = (first) => `<form class="${first ? 'card' : ''}" data-hform="newRound">${first ? '<h3>Conferences</h3><p>Start a round of conferences to keep a page of notes for each student: their time, who came, what they showed, and what to follow up.</p>' : ''}
+    <label class="field">Name<input id="rName" class="input" value="${esc(roundName())}"></label><button class="btn ${first ? 'primary' : ''}" type="submit">Start${first ? '' : ' this round'}</button></form>`;
+  if (!rounds.length) return startForm(true);
+  const r = curRound();
+  const cl = settings().classes;
+  if (!cl.includes(h.confCls)) h.confCls = cl[0];
+  const rows = confOrder(r, h.confCls);
+  const n = k => rows.filter(x => x.c.status === k).length;
+  const extra = rows.filter(x => x.c.extra).length;
+  const line = [`${rows.filter(x => x.c.time || x.c.date).length}/${rows.length} with a time`, n('came') && `${n('came')} came`, n('missed') && `${n('missed')} didn’t come`, extra && `${extra} to invite for extra time`].filter(Boolean).join(' · ');
+  return `${rounds.length > 1 ? `<div class="chips">${rounds.map(x => `<button class="${x.id === r.id ? 'on' : ''}" data-h="round" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}
+    <div class="card"><div class="row wrap"><input class="input grow" value="${esc(r.name)}" data-hchg="roundName" data-id="${r.id}" aria-label="Name of this round"></div>
+      <details><summary class="small">+ Start a new round</summary>${startForm(false)}</details></div>
+    ${classChips(h.confCls, 'confCls', false)}
+    ${rows.length ? `<p class="small muted pad">${line}</p><div class="list">${rows.map(({ s, c }) => `<div class="item" data-h="openConf" data-id="${s.id}">
+        <span class="when">${esc([c.date ? fmt(c.date) : '', timeText(c.time)].filter(Boolean).join(' ') || 'No time')}</span>
+        <span class="grow"><b>${esc(s.name || '(no name)')}</b> ${statusChip(c.status)}${c.extra ? ' <span class="ocp ocp-orange">Extra time</span>' : ''}${confHasNotes(c) ? ' <span class="small muted">✎ notes</span>' : ''}${c.follow && !c.done ? ' <span class="small pf-open">follow-up</span>' : ''}</span><span class="muted">›</span></div>`).join('')}</div>
+      <div class="row wrap pad"><button class="btn" data-h="printSchedule">🖨 Print ${esc(h.confCls)} schedule</button><button class="btn" data-h="exportConf">⬇ ${esc(h.confCls)} notes (.csv)</button></div>`
+      : `<div class="empty">No students in ${esc(h.confCls)} yet. Add them in Class lists.</div>`}`;
+}
+function viewConf() {
+  const s = h.entries[h.sid], r = curRound();
+  if (!s || s.gone || !r) { h.view = 'confs'; return viewConfs(); }
+  const c = confOf(r.id, s.id) || {}, prof = profileOf(s.id);
+  const order = confOrder(r, s.cls).map(x => x.s.id), i = order.indexOf(s.id);
+  const prev = order[i - 1], next = order[i + 1];
+  const recent = contactsOf(s.id).slice(0, 3);
+  const pts = [['strengths', 'Strengths'], ['goals', 'Goals']].filter(([k]) => prof[k]);
+  const f = (k, label, ph, rows = 2) => `<label class="field">${label}<textarea rows="${rows}" data-hchg="conf" data-f="${k}" placeholder="${esc(ph)}">${esc(c[k] || '')}</textarea></label>`;
+  return `<div class="card"><div class="row wrap"><button class="btn ghost sm" data-h="view" data-v="confs">‹ Conferences</button><span class="grow"></span>
+      ${prev ? `<button class="btn ghost sm" data-h="openConf" data-id="${prev}">‹ ${esc(nameOf(prev))}</button>` : ''}${next ? `<button class="btn ghost sm" data-h="openConf" data-id="${next}">${esc(nameOf(next))} ›</button>` : ''}</div>
+    <h3 style="margin-top:6px">${esc(s.name)} <span class="small muted">${esc(s.cls)} · ${esc(r.name)}</span></h3>
+    <div class="row wrap"><label class="field">Day<input type="date" class="input" value="${esc(c.date || '')}" data-hchg="conf" data-f="date"></label>
+      <label class="field">Time<input type="time" class="input" value="${esc(c.time || '')}" data-hchg="conf" data-f="time"></label></div>
+    <div class="chips">${Object.entries(CONF_STATUS).map(([k, [t]]) => `<button class="${c.status === k ? 'on' : ''}" data-h="confStatus" data-v="${k}">${t}</button>`).join('')}</div>
+    <label class="field">Who came<input class="input" value="${esc(c.who || '')}" data-hchg="conf" data-f="who" placeholder="Mom and Grandpa"></label>
+    <label class="check"><input type="checkbox" ${c.extra ? 'checked' : ''} data-hchg="confExtra"> Invite this family for extra time</label></div>
+    ${pts.length || recent.length ? `<div class="card hub-talk"><h3>Before you start</h3>
+      ${pts.map(([k, t]) => `<div class="small"><b>${t}:</b> ${esc(prof[k])}</div>`).join('')}
+      ${recent.length ? `<div class="small" style="margin-top:6px"><b>Recent parent contacts</b></div>${recent.map(x => `<div class="small">${esc(fmt(x.date))} · ${esc(contactLine(x))}${x.about ? ': ' + esc(x.about) : ''}</div>`).join('')}` : ''}
+      <button class="btn ghost sm" data-h="openStudent" data-id="${s.id}" data-from="confs">Open ${esc(s.name)}’s page</button></div>` : ''}
+    <div class="card"><h3>Notes</h3>${CONF_FIELDS.map(([k, t, ph]) => f(k, t, ph, k === 'shared' || k === 'family' ? 3 : 2)).join('')}
+      <div class="row wrap"><label class="field">Follow up on (optional)<input type="date" class="input" value="${esc(c.follow || '')}" data-hchg="conf" data-f="follow"></label>
+        <label class="field grow">What to follow up<input class="input" value="${esc(c.followText || '')}" data-hchg="conf" data-f="followText" placeholder="Send the reading list home"></label></div>
+      ${c.follow ? `<label class="check"><input type="checkbox" ${c.done ? 'checked' : ''} data-hchg="confDone"> Followed up</label>` : ''}
+      <div class="row wrap"><button class="btn" data-h="printConf">🖨 Print this page</button></div>
+      <p class="small muted">Saves as you type. Locked like the rest of the hub. Leave out medical or IEP details.</p></div>`;
+}
+// The family part of a student's page.
+function familyCard(s) {
+  const fam = familyOf(s.id), cs = contactsOf(s.id);
+  const confs = confRounds().map(r => ({ r, c: confOf(r.id, s.id) })).filter(x => x.c && (x.c.status || confHasNotes(x.c)));
+  return `<details class="card" ${h.from === 'parents' || h.from === 'confs' ? 'open' : ''}><summary><b>Parents and conferences</b> <span class="small muted">${cs.length} contact${cs.length === 1 ? '' : 's'}${confs.length ? ` · ${confs.length} conference${confs.length === 1 ? '' : 's'}` : ''}</span></summary>
+    <label class="field">Who to contact and how<textarea rows="2" data-hchg="family" data-id="${s.id}" placeholder="Mom, email is best. Dad, calls after 4.">${esc(fam.who || '')}</textarea></label>
+    <div class="row wrap"><button class="btn sm" data-h="logContactFor" data-id="${s.id}">+ Log a contact</button></div>
+    ${cs.length ? `<div class="list" style="margin-top:8px">${cs.map(c => contactItem(c, false)).join('')}</div>` : '<p class="small muted">No contacts logged yet.</p>'}
+    ${confs.map(({ r, c }) => `<div class="tl"><span class="when">${esc(r.name)}</span><span class="grow">${statusChip(c.status)} ${c.who ? esc('With ' + c.who) : ''}${CONF_FIELDS.filter(([k]) => c[k]).map(([k, t]) => `<div class="small"><b>${t}:</b> ${esc(c[k])}</div>`).join('')}
+      <button class="btn ghost sm" data-h="openConf" data-id="${s.id}" data-r="${r.id}">Open</button></span></div>`).join('')}</details>`;
+}
+// Lines for Copy all and Print view, only when you tick "Include parent contacts and conference notes".
+function parentLines(sid) {
+  const lines = [], cs = contactsOf(sid).slice().reverse();
+  if (cs.length) {
+    lines.push('', 'PARENT CONTACTS');
+    cs.forEach(c => lines.push(`- ${c.date || ''} · ${contactLine(c)}${c.about ? ` · ${c.about}` : ''}${c.text ? `: ${c.text}` : ''}${c.follow ? ` (follow-up ${c.done ? 'done' : 'due ' + c.follow}${c.followText ? ': ' + c.followText : ''})` : ''}`));
+  }
+  const confs = confRounds().slice().reverse().map(r => ({ r, c: confOf(r.id, sid) })).filter(x => x.c && (x.c.status || confHasNotes(x.c)));
+  if (confs.length) {
+    lines.push('', 'CONFERENCE NOTES');
+    confs.forEach(({ r, c }) => {
+      lines.push(`${r.name}${c.date ? ' · ' + c.date : ''}${c.status ? ' · ' + CONF_STATUS[c.status][0] : ''}${c.who ? ' · with ' + c.who : ''}`);
+      CONF_FIELDS.forEach(([k, t]) => { if (c[k]) lines.push(`- ${t}: ${c[k]}`); });
+    });
+  }
+  return lines;
+}
+function download(name, text, type = 'text/csv;charset=utf-8') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+}
+const csvText = rows => '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+function exportContacts(cls) {
+  const rows = [['Class', 'Student', 'Date', 'How', 'With', 'Who reached out', 'About', 'What was said', 'Follow up on', 'What to follow up', 'Followed up']];
+  const cs = all('contact').filter(c => h.entries[c.sid]?.cls === cls).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  cs.forEach(c => rows.push([cls, nameOf(c.sid), c.date, c.way, c.with, c.dir === 'in' ? 'They did' : 'I did', c.about, c.text, c.follow, c.followText, c.follow ? (c.done ? 'Yes' : 'No') : '']));
+  download(`hub-parent-contacts-${cls}-${today()}.csv`.replace(/[^\w.-]+/g, '-'), csvText(rows));
+  return cs.length;
+}
+function exportConf(r, cls) {
+  const rows = [['Class', 'Student', 'Day', 'Time', 'Status', 'Who came', 'Extra time', ...CONF_FIELDS.map(([, t]) => t), 'Follow up on', 'What to follow up', 'Followed up']];
+  confOrder(r, cls).forEach(({ s, c }) => rows.push([cls, s.name, c.date, timeText(c.time), CONF_STATUS[c.status]?.[0] || '', c.who, c.extra ? 'Yes' : '', ...CONF_FIELDS.map(([k]) => c[k]), c.follow, c.followText, c.follow ? (c.done ? 'Yes' : 'No') : '']));
+  download(`hub-conference-notes-${r.name}-${cls}-${today()}.csv`.replace(/[^\w.-]+/g, '-'), csvText(rows));
+  return rows.length - 1;
+}
+function printPage(title, body) {
+  const w = window.open('', '_blank'); if (!w) return ctx.toast('Allow pop-ups to print.');
+  w.document.write(`<title>${esc(title)}</title><body style="font:14px/1.45 sans-serif;padding:28px;max-width:800px">${body}</body>`);
+  w.document.close(); w.focus(); w.print();
+}
+function saveConf(patch) {
+  const r = curRound(), sid = h.sid; if (!r || !h.entries[sid]) return;
+  const id = confId(r.id, sid), c = h.entries[id] || { k: 'conf', id, ev: r.id, sid };
+  const next = { ...c, ...patch };
+  if (patch.follow !== undefined && patch.follow !== c.follow) next.done = false;
+  put(next);
+}
+
 // ---------------- actions ----------------
 const H = {
   retry: () => onUser(h.user),
@@ -1235,6 +1441,37 @@ const H = {
   gDisconnect: () => { G.disconnect(); gClear(); ctx.render(); ctx.toast('Google disconnected on this device'); },
   gRefresh: () => { gLoad().then(() => writeMarks()).catch(console.error); },
   gBackupNow: () => backupIfDue(true),
+  parCls: d => { h.parCls = d.c; h.parSid = ''; h.editContact = null; ctx.render(); },
+  confCls: d => { h.confCls = d.c; ctx.render(); },
+  editContact: d => { h.editContact = d.id; h.view = 'parents'; ctx.render(); document.getElementById('hubContact')?.scrollIntoView?.(); },
+  cancelContact: () => { h.editContact = null; ctx.render(); },
+  rmContact: (d, el) => {
+    if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Delete?'; return; }
+    if (h.editContact === d.id) h.editContact = null;
+    remove(d.id); ctx.render(); ctx.toast('Contact deleted');
+  },
+  logContactFor: d => { const s = h.entries[d.id]; if (!s) return; h.parCls = s.cls; h.parSid = s.id; h.editContact = null; h.view = 'parents'; ctx.render(); window.scrollTo(0, 0); },
+  followDone: d => { const x = h.entries[d.id]; if (!x) return; put({ ...x, done: true, doneOn: today() }); ctx.render(); ctx.toast('Marked as followed up'); },
+  exportContacts: () => { const n = exportContacts(h.parCls); ctx.toast(n ? `Downloaded ${n} contact${n > 1 ? 's' : ''}` : 'No contacts to export yet'); },
+  round: d => { h.round = d.id; ctx.render(); },
+  openConf: d => { if (d.r) h.round = d.r; h.sid = d.id; const s = h.entries[d.id]; if (s) h.confCls = s.cls; h.view = 'conf'; ctx.render(); window.scrollTo(0, 0); },
+  confStatus: d => { const c = confOf(curRound()?.id, h.sid) || {}; saveConf({ status: c.status === d.v ? '' : d.v }); ctx.render(); },
+  printConf: () => {
+    const s = h.entries[h.sid], r = curRound(); if (!s || !r) return;
+    const c = confOf(r.id, s.id) || {};
+    const head = [c.date && fmt(c.date), timeText(c.time), CONF_STATUS[c.status]?.[0], c.who && 'With ' + c.who, c.extra && 'Invite for extra time'].filter(Boolean).join(' · ');
+    printPage(s.name, `<h2>${esc(s.name)} <small>${esc(s.cls)} · ${esc(r.name)}</small></h2>${head ? `<p>${esc(head)}</p>` : ''}
+      ${CONF_FIELDS.map(([k, t]) => `<h4 style="margin:14px 0 4px">${t}</h4><div style="white-space:pre-wrap;min-height:${c[k] ? 0 : 56}px;${c[k] ? '' : 'border-bottom:1px solid #bbb'}">${esc(c[k] || '')}</div>`).join('')}
+      ${c.follow ? `<h4 style="margin:14px 0 4px">Follow up ${esc(fmt(c.follow))}</h4><div>${esc(c.followText || '')}</div>` : ''}`);
+  },
+  printSchedule: () => {
+    const r = curRound(); if (!r) return;
+    const rows = confOrder(r, h.confCls);
+    printPage(`${r.name} ${h.confCls}`, `<h2>${esc(r.name)} · ${esc(h.confCls)}</h2><table style="border-collapse:collapse;width:100%">
+      <tr>${['Day', 'Time', 'Student', 'Status', 'Notes'].map(t => `<th style="text-align:left;border-bottom:2px solid #333;padding:4px">${t}</th>`).join('')}</tr>
+      ${rows.map(({ s, c }) => `<tr>${[c.date ? fmt(c.date) : '', timeText(c.time), s.name + (c.extra ? ' (extra time)' : ''), CONF_STATUS[c.status]?.[0] || ''].map(v => `<td style="border-bottom:1px solid #ccc;padding:6px 4px">${esc(v)}</td>`).join('')}<td style="border-bottom:1px solid #ccc;width:40%"></td></tr>`).join('')}</table>`);
+  },
+  exportConf: () => { const r = curRound(); if (!r) return; const n = exportConf(r, h.confCls); ctx.toast(n ? `Downloaded ${n} row${n > 1 ? 's' : ''}` : 'No students to export yet'); },
   matchIgnore: d => { const u = g.unmatched[+d.i]; if (!u) return; setG({ ignore: [...(gconf().ignore || []), ignoreKey(u.raw, u.cls)] }); rematch(); ctx.render(); },
 };
 function onClick(e) {
@@ -1289,6 +1526,22 @@ const FORMS = {
     names.forEach(name => put({ k: 'student', id: newId(), cls: h.listCls, name, order: ++o }));
     ctx.render(); ctx.toast(`Added ${names.length} to ${h.listCls}`);
   },
+  contact: () => {
+    const sid = $('#cStudent').value; if (!h.entries[sid]) return;
+    const old = h.editContact && h.entries[h.editContact];
+    const follow = $('#cFollow').value;
+    const c = { ...(old || { k: 'contact', id: newId() }), sid, date: $('#cDate').value || today(), way: $('#cWay').value, with: $('#cWith').value.trim(),
+      dir: document.querySelector('input[name="cDir"]:checked')?.value || 'out', about: $('#cAbout').value.trim(), text: $('#cText').value.trim(),
+      follow, followText: $('#cFollowText').value.trim() };
+    if (!c.about && !c.text && !c.follow) return $('#cAbout').focus();
+    c.done = follow ? ($('#cDone') ? $('#cDone').checked : (old && old.follow === follow ? !!old.done : false)) : false;
+    put(c); h.editContact = null; h.parSid = sid; ctx.render(); ctx.toast(old ? 'Contact saved' : `Contact saved for ${nameOf(sid)}`);
+  },
+  newRound: () => {
+    const name = ($('#rName').value || '').trim() || roundName();
+    const r = { k: 'confev', id: newId(), name, made: Date.now() };
+    put(r); h.round = r.id; ctx.render(); ctx.toast(`Started ${name}`);
+  },
   note: () => {
     const text = $('#nText').value.trim(); if (!text) return $('#nText').focus();
     put({ k: 'note', id: newId(), sid: $('#nStudent').value, subject: $('#nSubject').value, date: today(), text, tag: document.querySelector('input[name="nTag"]:checked')?.value || '' });
@@ -1319,6 +1572,12 @@ const CHG = {
   aka: (d, el) => { const s = h.entries[d.id]; const v = el.value.split(',').map(x => x.trim()).filter(Boolean).join(', '); if (s && (s.aka || '') !== v) { put({ ...s, aka: v }); rematch(); } },
   profile: (d, el) => { const id = 'prof_' + d.id, p = h.entries[id] || { k: 'profile', id, sid: d.id }; if ((p[d.f] || '') !== el.value) put({ ...p, [d.f]: el.value }); },
   starter: (d, el) => { h.starter[d.k] = el.value; },
+  withParents: (d, el) => { h.withParents = el.checked; },
+  family: (d, el) => { const id = 'fam_' + d.id, f = h.entries[id] || { k: 'family', id, sid: d.id }; if ((f.who || '') !== el.value) put({ ...f, who: el.value }); },
+  conf: (d, el) => { const c = confOf(curRound()?.id, h.sid) || {}; if ((c[d.f] || '') !== el.value) { saveConf({ [d.f]: el.value }); if (['date', 'time', 'follow'].includes(d.f)) softRender(); } },
+  confExtra: (d, el) => saveConf({ extra: el.checked }),
+  confDone: (d, el) => saveConf({ done: el.checked }),
+  roundName: (d, el) => { const r = h.entries[d.id], v = el.value.trim(); if (r && v && r.name !== v) put({ ...r, name: v }); },
   matchPick: (d, el) => {
     const u = g.unmatched[+d.i], s = h.entries[el.value]; if (!u || !s) return;
     const names = namesOf(s).slice(1); if (!names.some(n => norm(n) === norm(u.raw))) names.push(u.raw);
@@ -1363,4 +1622,4 @@ function onChange(e) {
 }
 
 // For tests only.
-export const _test = { quick, quickParse, h, g, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote, matchName, parseAssess, copyText, exportMarks, writeMarks, backupIfDue, gLoad, markParts, hashOf };
+export const _test = { followUps, exportContacts, exportConf, parentLines, confOrder, quick, quickParse, h, g, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote, matchName, parseAssess, copyText, exportMarks, writeMarks, backupIfDue, gLoad, markParts, hashOf };

@@ -77,7 +77,7 @@ Without this step, each device keeps its own ticks. To sync them:
 
 The free Spark plan is far more than one teacher needs.
 
-## 5. Teacher hub (marks, class lists, quick notes)
+## 5. Teacher hub (marks, class lists, quick notes, parents, conferences)
 
 The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and works with the same sign-in. Nothing extra to set up in Firebase: the rules from step 4 already cover it.
 
@@ -89,6 +89,9 @@ The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and wo
 6. **Students** opens a page for each student: profile boxes (strengths, interests, how they learn best, goals), every mark and observation by subject and unit, and **📋 Copy all** (all subjects or one) to paste into your board's Gemini or Claude. **🖨 Print view** prints the same.
 7. **Quick notes** can carry an optional colour tag: Observation (blue), Conversation (green) or Product (orange). Tap a note's tag to change it.
 8. **⬇ Spreadsheet** on Marks (or **Export marks** in ⚙ Hub) downloads a CSV that opens in Sheets or Excel.
+9. **Parents** logs each call, email, meeting or note home: who it was with, who reached out, what it was about and what was said. Add a **Follow up on** date and it shows under **Follow-ups** until you tap **✓ Done**. Follow-ups that are due show as a count on the Parents tab and on Today (a count only, no names, and only while the hub is unlocked). **⬇ contacts (.csv)** downloads a class's log.
+10. **Conferences**: start a round (like "Fall conferences 2026"), then each student gets a page: day and time, Booked / Came / Didn't come / Moved, who came, an "invite for extra time" tick, and notes (what they showed, strengths you named, next steps, what the family said, other notes) with an optional follow-up. The list sorts by time, ‹ › step through students, and you can print the class schedule or download the notes as a CSV.
+11. Each student's page has **Parents and conferences**: a box for who to contact and how, their contact log and conference notes. **📋 Copy all** leaves these out unless you tick **Include parent contacts and conference notes** (the who-to-contact box is never copied).
 
 How it's kept safe:
 

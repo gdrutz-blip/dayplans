@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=24';
-import * as S from './sync.js?v=24';
-import { fetchSheet } from './sheets.js?v=24';
-import * as T from './timetable.js?v=24';
-import * as D from './daysheet.js?v=24';
-import * as G from './guides.js?v=24';
-import * as H from './hub.js?v=24';
+import * as E from './engine.js?v=25';
+import * as S from './sync.js?v=25';
+import { fetchSheet } from './sheets.js?v=25';
+import * as T from './timetable.js?v=25';
+import * as D from './daysheet.js?v=25';
+import * as G from './guides.js?v=25';
+import * as H from './hub.js?v=25';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -247,6 +247,11 @@ function viewToday() {
       const s = E.anchorStatus(st, a, t, pl);
       if (s.daysAway <= 21) html += anchorBanner(a, s);
     }
+  }
+  if (d === t || d === weekdayOf(t)) {
+    // Teacher hub: only a count, never names, and only while the hub is unlocked on this device.
+    const due = H.followUpsDue();
+    if (due) html += `<div class="banner info hub-due" data-act="tab" data-tab="hub" data-h="view" data-v="parents" role="button" tabindex="0">📞 ${due} parent follow-up${due > 1 ? 's' : ''} due · open in Hub ›</div>`;
   }
   const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
   if (!entries.length) return html + `<div class="empty">No blocks on this day's timetable.</div>`;
@@ -1841,7 +1846,8 @@ async function start() {
   }
   $('#tabs').hidden = false;
   // Teacher hub: its own locked data, never part of the plan, supply plans or the plan backup.
-  H.init({ render, header: () => { if (ui.tab === 'hub') renderHeader(); }, toast, active: () => ui.tab === 'hub' });
+  H.init({ render, header: () => { if (ui.tab === 'hub') renderHeader(); }, toast, active: () => ui.tab === 'hub',
+    renderOther: () => { const a = document.activeElement; if (ui.tab !== 'hub' && !(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) render(); } });
   remember();
   render();
   if (S.configured()) {
