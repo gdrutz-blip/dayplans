@@ -314,3 +314,12 @@ table.hub-grid th.sheet, table.hub-grid td.sheet { background: #f6f7f9; color: #
 .hub-quick .warn { color: #b42318; }
 table.hub-grid tr.flash td { animation: hubflash 1.2s ease-out; }
 @keyframes hubflash { from { background: #fff4b8; } to { background: transparent; } }
+/* Teacher hub, phase 3: parent contacts and conferences */
+.hub-pf h3 { margin-bottom: 4px; }
+.pf-row { border-top: 1px solid var(--line); padding: 8px 0; align-items: flex-start; }
+.pf-row .when { min-width: 92px; }
+.pf-row.late .when { color: #b42318; font-weight: 600; }
+.pf-row.due .when { color: #7a2e0e; font-weight: 600; }
+.pf-open { color: #7a2e0e; }
+.hub-talk { background: #f8f9fb; }
+.hub-due { cursor: pointer; }
