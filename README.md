@@ -2,6 +2,8 @@
 
 A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught at the end of the day, and it lines up the next lessons for every class on its own.
 
+The bottom bar has three tabs: **Plans** (opens on **This week**, with **Today** and **Unit plans** across the top), **Assessment** (the locked teacher hub) and **Settings**.
+
 - **Today**: each block from your timetable with its next lesson, links and a Done / Not done button. Not done lessons come back next class. Every class moves on its own.
 - **Prep, Other and Break blocks**: every block that isn't a class is Prep, Other (assemblies, activities) or a Break. Tap **+ Note** on one in Today for notes on that day only or for every week (Prep starts with every week, Other with that day only). To make a class an assembly for one day, tap its **⋯**, pick **Other**, and give it a name and notes.
 - **Week**: five school days at once (one column each on a laptop, stacked on a phone), with arrows for earlier and later weeks. **By subject** shows the same days class by class.
@@ -13,14 +15,14 @@ A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught 
 - **Join two periods for a test**: tap a class period and, under **Make it one long period**, tap **Join with** the period right before or after it. That class gets one block from the first start to the last end, that day only. The other period's class carries on at its next period. Tap the joined block and **Split back into the usual periods** to undo it. Breaks (recess, lunch) can't be joined.
 - **Prep and Other look like classes**: a Prep or Other period shows a small Prep or Other heading, with what you typed for that day in bold under it (a meeting, Class Celebration). Tap the period and type it in the first box; Enter saves. To make a class Other for one day, tap it, pick Other under Change this block, and type what it is.
 - **Note for the day, before and after school**: tap 📌 next to a day in Week (or the 📌 button at the bottom of Today). Type a note for the whole day (it shows at the top of that day), and anything before or after school, like a staff meeting. Tick "Every Fri" (or whatever day it is) to repeat it every week, or "Every Day 1" (with a day cycle) to repeat it every Day 1; clear it on one day to skip it that day. Only you see these: they don't go in supply plans.
-- **Duties**: tap Recess or Lunch (or any non-class block, on any day shown in Week, past days included) and type it in "Duty every Day 1" (the box the cursor starts in), or fill in the Duty box beside that block in Setup > Timetable, like Yard duty. It shows as a red Duty row on every Day 1 and goes in supply plans, so the supply teacher covers it. Do the same on each day you have one. For a duty before or after school, use 📌 with "Every Day 1". Swapped or cancelled one day? Tap the Duty row that day and tick "No duty on …" (add a note like who's covering); it shows struck through and leaves supply plans. Taking someone else's duty one day? Tap that block and fill in "Duty on … only".
+- **Duties**: tap Recess or Lunch (or any non-class block, on any day shown in Week, past days included) and type it in "Duty every Day 1" (the box the cursor starts in), or fill in the Duty box beside that block in Settings > Timetable, like Yard duty. It shows as a red Duty row on every Day 1 and goes in supply plans, so the supply teacher covers it. Do the same on each day you have one. For a duty before or after school, use 📌 with "Every Day 1". Swapped or cancelled one day? Tap the Duty row that day and tick "No duty on …" (add a note like who's covering); it shows struck through and leaves supply plans. Taking someone else's duty one day? Tap that block and fill in "Duty on … only".
 - **Opens on Week, Monday to Friday** (next week on a weekend). Saturday and Sunday never show; Today's ‹ › arrows skip them.
 - **Mon–Fri view**: in Week, tap **Mon–Fri** to see Monday to Friday of one week (no-school days show as off), or **Next 5 days** for the next five school days. The arrows move a week at a time.
 - **Undo**: after any change, tap **Undo** on the message at the bottom, or press Ctrl+Z (Cmd+Z on a Mac) when you're not typing in a box. Press it again to go back further. Undo history lasts until you reload the page.
 - **Reminders**: on Today tap **📝 Add a reminder** under a lesson (or tap the lesson in Week) to note things for that class that day, like "hand out class photos". Tick them off with ☐ or delete with ✕. They show on the Week view and the Day sheet, and never go into supply plans or supply links.
 - **Plans**: each class's lesson list with projected dates, date anchors ("Dec 16 unit test") that show whether you're on track and when teaching must stop for review, insert extra lessons, reorder, swap, copy to the other section.
 - **Start on a date**: hold a unit or lesson until a date ("Water Systems starts Jan 4"). Tap the unit name (or a lesson) in Plans, pick the date, and that lesson and everything after it in the class waits, on that class's own periods, skipping PA days and holidays. Earlier lessons stay put, and the same unit in the other section can get the same date.
-- **Supply plan**: tap **🧑‍🏫 Supply plan** in Today (or Setup → Supply teacher plans) for a day, or 2, 3 or 5 school days from it. Add notes for that day (duties, where to be, who to ask). It builds a read-only page with every block, the time, each lesson's materials, steps, exit ticket and files, and your Prep, Other and Break notes. Share it as a link, copy it as text for an email, or print it. It warns you about any class that has no steps yet. No student names or personal info anywhere.
+- **Supply plan**: tap **🧑‍🏫 Supply plan** in Today (or Settings → Supply teacher plans) for a day, or 2, 3 or 5 school days from it. Add notes for that day (duties, where to be, who to ask). It builds a read-only page with every block, the time, each lesson's materials, steps, exit ticket and files, and your Prep, Other and Break notes. Share it as a link, copy it as text for an email, or print it. It warns you about any class that has no steps yet. No student names or personal info anywhere.
 - **Day sheet**: tap **📄 Day sheet** in Today for one page with the whole day: what to get ready, each block with its lesson, exit ticket and files, anything due this week, and what's next tomorrow. It follows the plan, so it changes when lessons move. Print it if you like paper.
 - **Print the week**: in Week tap **🖨 Print week**, then **🖨 Print**. Monday to Friday prints on one sideways page: each class with its lesson or typed plan, Prep and Other, duties, day notes, before and after school, and unit dates (📍). Use ‹ › to pick another week. Private 📝 reminders stay off it.
 - **Teacher guides**: Plans → **Import a unit** → **Teacher guides** reads your guides as they are, no converting. Choose the Word files (one per lesson, or one unit guide with a lesson table) or paste a guide from Google Docs. Each lesson keeps its goal, success criteria, timed flow, steps, materials, exit ticket and links. Import into a unit you already have (same name, filled in for you) to add the full steps without losing ticks.
@@ -37,11 +39,11 @@ Everything is plain files (no build step). It never connects to a board Google a
 
 ## 2. Load your starting setup
 
-In the app: **Setup → Backup → Restore backup**, and choose `day-plans-starter.json`. That loads your Day 1–5 timetable, PA days and breaks, and the math units, starting at Simple interest Day 2.
+In the app: **Settings → Backup → Restore backup**, and choose `day-plans-starter.json`. That loads your Day 1–5 timetable, PA days and breaks, and the math units, starting at Simple interest Day 2.
 
 ### Import a timetable
 
-**Setup → Timetable → Import timetable**. Either tap **Use my 2026–27 timetable**, or copy your timetable table out of Word or Google Docs and paste it in (a .txt or .csv file works too).
+**Settings → Timetable → Import timetable**. Either tap **Use my 2026–27 timetable**, or copy your timetable table out of Word or Google Docs and paste it in (a .txt or .csv file works too).
 
 - Columns are Day 1, Day 2… (or Mon–Fri). The first column is the period and its time, like `Period 1 9:00 - 9:40am`.
 - A cell names the subject and the class (`Science 8A`), or a teacher's name (`Science Drutz`): pick which class each name means.
@@ -55,7 +57,7 @@ Importing again replaces the blocks, keeps your lessons and ticks, and doesn't a
 
 1. In your **personal** Google Drive, upload `Lesson Plans (starter Sheet).xlsx`, open it, and choose **File → Save as Google Sheets**.
 2. Tap **Share → General access → Anyone with the link → Viewer**, and copy the link.
-3. In the app: **Setup → Live lesson plans from Google Sheets**, paste the link, and set the tabs to `Math, Language, Science, Phys Ed, Drama`.
+3. In the app: **Settings → Live lesson plans from Google Sheets**, paste the link, and set the tabs to `Math, Language, Science, Phys Ed, Drama`.
 
 From then on the app reads the Sheet each time it opens (or tap **↻ Sheet**). Add, change or reorder rows in the Sheet and the app follows. Your ticks, and extra lessons you insert in the app, are kept.
 
@@ -73,15 +75,15 @@ Without this step, each device keeps its own ticks. To sync them:
 4. **Build → Firestore Database → Create database** (Standard edition, production mode, a Canadian region such as `northamerica-northeast2` (Toronto)).
 5. In Firestore, open the **Rules** tab, replace everything with the contents of `firestore.rules` from this repository, and **Publish**.
 6. **Project settings (⚙) → Your apps → Web (</>)**, register an app, and copy the `firebaseConfig` values into `config.js` in this repository (edit it on GitHub with the pencil icon).
-7. In the app, **Setup → Sync → Create account** on one device, then **Sign in** on the other.
+7. In the app, **Settings → Sync → Create account** on one device, then **Sign in** on the other.
 
 The free Spark plan is far more than one teacher needs.
 
 ## 5. Teacher hub (marks, class lists, quick notes, parents, conferences, end of year)
 
-The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and works with the same sign-in. Nothing extra to set up in Firebase: the rules from step 4 already cover it.
+The **📊 Assessment** tab (the teacher hub) is a private space for marks. It needs sync (step 4) and works with the same sign-in. Nothing extra to set up in Firebase: the rules from step 4 already cover it.
 
-1. Open **Hub**, pick a passphrase (10 characters or more) and type it twice.
+1. Open **Assessment**, pick a passphrase (10 characters or more) and type it twice.
 2. Write down or print the **recovery code**. It is the only way back in if you forget the passphrase.
 3. Add your class lists (one name box per student; first name and last initial is plenty).
 4. **Marks → + Add new mark**: pick the subject and class, then how it's marked (score, level, rubric criteria, checklist, comment; mix them). Codes Absent, Excused and Awaiting stay out of the class average. Save a setup as a template to reuse it.
@@ -115,7 +117,7 @@ Google needs a "client ID" for the site. You make it once, free, in your **perso
 4. Under **Audience** (or **Test users**), **Add users** → your own Gmail address → **Save**. Leave it in **Testing**.
 5. Under **Data access** (or **Scopes**) → **Add or remove scopes** → tick `.../auth/spreadsheets` and `.../auth/drive.file` → **Update** → **Save**.
 6. **Clients** (or **Credentials → Create credentials → OAuth client ID**) → type **Web application**, name `Day Plans`. Under **Authorized JavaScript origins** add `https://gdrutz-blip.github.io` (no slash at the end). No redirect URIs needed. **Create**, then copy the **Client ID** (it ends in `.apps.googleusercontent.com`).
-7. In the planner: **🔐 Hub → ⚙ Hub → Google**. Paste the client ID, paste the full links to your Observation Tracker and Assessment sheets, choose the two ticks, **Save**, then **Connect Google**.
+7. In the planner: **📊 Assessment → ⚙ Hub → Google**. Paste the client ID, paste the full links to your Observation Tracker and Assessment sheets, choose the two ticks, **Save**, then **Connect Google**.
 8. Google will say **"Google hasn't verified this app"**. That's expected for your own test app: **Continue**, then allow access to Sheets and to files this app makes in Drive.
 9. Check the **subject → tab** list (for example Phys Ed → Gym) and fix any pairing that's wrong. Names that don't match a hub student show under **names in your sheets to match** (on Students): pick who it is, or **Not one of mine**.
 

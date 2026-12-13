@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=26';
-import * as S from './sync.js?v=26';
-import { fetchSheet } from './sheets.js?v=26';
-import * as T from './timetable.js?v=26';
-import * as D from './daysheet.js?v=26';
-import * as G from './guides.js?v=26';
-import * as H from './hub.js?v=26';
+import * as E from './engine.js?v=27';
+import * as S from './sync.js?v=27';
+import { fetchSheet } from './sheets.js?v=27';
+import * as T from './timetable.js?v=27';
+import * as D from './daysheet.js?v=27';
+import * as G from './guides.js?v=27';
+import * as H from './hub.js?v=27';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -188,13 +188,19 @@ function lessonBody(l, key, { showLinks = true } = {}) {
 // ---------------- render ----------------
 function render() {
   renderHeader();
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', (b.dataset.group || b.dataset.tab).split(' ').includes(ui.tab)));
   const main = $('#main');
   const y = window.scrollY;
   if (ui.tab !== 'hub') document.body.classList.remove('hub-wide');
-  main.innerHTML = ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup, hub: H.view })[ui.tab]();
+  main.innerHTML = planSwitch() + ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup, hub: H.view })[ui.tab]();
   document.body.classList.toggle('wide', ui.tab === 'ahead' && ui.ahead === 'day');
   window.scrollTo(0, y);
+}
+// The Plans tab holds three views: this week (opens first), today, and the unit plans.
+function planSwitch() {
+  if (!['ahead', 'today', 'plans'].includes(ui.tab)) return '';
+  return `<div class="chips plan-switch" role="tablist">${[['ahead', 'This week'], ['today', 'Today'], ['plans', 'Unit plans']]
+    .map(([t, label]) => `<button class="${ui.tab === t ? 'on' : ''}" data-act="tab" data-tab="${t}" role="tab" aria-selected="${ui.tab === t}">${label}</button>`).join('')}</div>`;
 }
 function syncLabel() {
   return ({ local: '', 'signed-out': 'Not synced', syncing: 'Syncing…', saving: 'Saving…', synced: '✓ Synced', error: '⚠ Sync error' })[syncState] || '';
@@ -210,7 +216,7 @@ function renderHeader() {
   } else if (ui.tab === 'hub') {
     h.innerHTML = `<h1>${esc(H.title())}</h1>${H.headerExtra()}`;
   } else {
-    const title = { ahead: 'Week', plans: 'Lesson plans', setup: 'Setup' }[ui.tab];
+    const title = { ahead: 'This week', plans: 'Unit plans', setup: 'Settings' }[ui.tab];
     h.innerHTML = `<h1>${title}</h1><span class="sync">${syncLabel()}</span>`;
   }
 }
@@ -232,8 +238,8 @@ function viewToday() {
   let html = '';
   if (!hasTimetable || !hasLessons) {
     html += `<div class="card"><h2>Welcome 👋</h2><p>Two quick steps and this page fills itself every day:</p>
-      <ol><li>${hasTimetable ? '✅ ' : ''}Enter your timetable in <a href="#" data-act="tab" data-tab="setup">Setup</a>, or tap <a href="#" data-act="ttImport">Import timetable</a>.</li>
-      <li>${hasLessons ? '✅ ' : ''}Import a unit for each class in <a href="#" data-act="tab" data-tab="plans">Plans</a> (paste your lesson list, links included).</li></ol></div>`;
+      <ol><li>${hasTimetable ? '✅ ' : ''}Enter your timetable in <a href="#" data-act="tab" data-tab="setup">Settings</a>, or tap <a href="#" data-act="ttImport">Import timetable</a>.</li>
+      <li>${hasLessons ? '✅ ' : ''}Import a unit for each class in <a href="#" data-act="tab" data-tab="plans">Unit plans</a> (paste your lesson list, links included).</li></ol></div>`;
   }
   const closed = E.noSchoolLabel(st, d);
   if (closed) return html + `<div class="empty">🌤️ ${esc(closed)}. No lessons.</div>`;
@@ -251,7 +257,7 @@ function viewToday() {
   if (d === t || d === weekdayOf(t)) {
     // Teacher hub: only a count, never names, and only while the hub is unlocked on this device.
     const due = H.followUpsDue();
-    if (due) html += `<div class="banner info hub-due" data-act="tab" data-tab="hub" data-h="view" data-v="parents" role="button" tabindex="0">📞 ${due} parent follow-up${due > 1 ? 's' : ''} due · open in Hub ›</div>`;
+    if (due) html += `<div class="banner info hub-due" data-act="tab" data-tab="hub" data-h="view" data-v="parents" role="button" tabindex="0">📞 ${due} parent follow-up${due > 1 ? 's' : ''} due · open in Assessment ›</div>`;
   }
   const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
   if (!entries.length) return html + `<div class="empty">No blocks on this day's timetable.</div>`;
