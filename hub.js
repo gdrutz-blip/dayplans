@@ -7,9 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=22';
-import * as E from './engine.js?v=22';
-import * as G from './google.js?v=22';
+import * as S from './sync.js?v=23';
+import * as E from './engine.js?v=23';
+import * as G from './google.js?v=23';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
@@ -647,6 +647,8 @@ function gCard(where) {
   const wait = marksWaiting();
   if (!G.connected()) return `<div class="card hub-g"><div class="row wrap"><span class="grow"><b>Google:</b> not connected on this visit${wait ? ` · ${wait} mark${wait > 1 ? 's' : ''} waiting to go to your sheet` : ''}</span>
     <button class="btn primary sm" data-h="gConnect">🔗 Connect Google</button></div></div>`;
+  if (!c.obsId && !c.assessId) return `<div class="card hub-g small"><b>Google is connected, but no sheet link is saved.</b> Paste your Observation Tracker link in ⚙ Hub → Google, then tap Save.</div>`;
+  if (g.state === 'off') { g.state = 'loading'; setTimeout(() => gLoad().catch(console.error), 0); }
   const bits = [];
   if (g.state === 'loading') bits.push('Reading your sheets…');
   if (g.state === 'error') bits.push(`⚠ ${esc(g.err)}`);
