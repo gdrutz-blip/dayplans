@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=27';
-import * as S from './sync.js?v=27';
-import { fetchSheet } from './sheets.js?v=27';
-import * as T from './timetable.js?v=27';
-import * as D from './daysheet.js?v=27';
-import * as G from './guides.js?v=27';
-import * as H from './hub.js?v=27';
+import * as E from './engine.js?v=28';
+import * as S from './sync.js?v=28';
+import { fetchSheet } from './sheets.js?v=28';
+import * as T from './timetable.js?v=28';
+import * as D from './daysheet.js?v=28';
+import * as G from './guides.js?v=28';
+import * as H from './hub.js?v=28';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -199,10 +199,11 @@ function render() {
 // The Plans tab holds three views: this week (opens first), today, and the unit plans.
 function planSwitch() {
   if (!['ahead', 'today', 'plans'].includes(ui.tab)) return '';
-  return `<div class="chips plan-switch" role="tablist">${[['ahead', 'This week'], ['today', 'Today'], ['plans', 'Unit plans']]
+  return `<div class="plan-switch" role="tablist">${[['ahead', 'This week'], ['today', 'Today'], ['plans', 'Unit plans']]
     .map(([t, label]) => `<button class="${ui.tab === t ? 'on' : ''}" data-act="tab" data-tab="${t}" role="tab" aria-selected="${ui.tab === t}">${label}</button>`).join('')}</div>`;
 }
 function syncLabel() {
+  if (navigator.onLine === false) return '📴 Offline · saved plans';
   return ({ local: '', 'signed-out': 'Not synced', syncing: 'Syncing…', saving: 'Saving…', synced: '✓ Synced', error: '⚠ Sync error' })[syncState] || '';
 }
 function renderHeader() {
@@ -623,6 +624,9 @@ function viewSetup() {
     <div class="section-title">Sync between phone and laptop</div>
     <div class="card">${syncCard()}</div>
 
+    <div class="section-title">On your phone</div>
+    <div class="card">${appCard()}</div>
+
     <div class="section-title">Classes</div>
     <div class="card">${st.classes.map(c => `<div class="row" style="margin-bottom:6px">
       <input type="color" value="${esc(c.color)}" data-chg="clsColor" data-cls="${c.id}" style="width:40px;height:36px;border:0;background:none">
@@ -634,8 +638,18 @@ function viewSetup() {
     <div class="card row wrap"><button class="btn" data-act="exportJson">Download backup</button>
       <label class="btn">Restore backup<input type="file" accept=".json,application/json" hidden data-chg="importJson"></label>
       <button class="btn danger" data-act="reset">Start over</button></div>
-    <p class="small muted pad">Tip: on your phone, open this page and choose “Add to Home Screen” to use it like an app.</p>`;
+`;
   return html;
+}
+const isApp = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+function appCard() {
+  if (isApp()) return `<p style="margin:0">✓ You’re using the app from your home screen. This week, today and your unit plans open even with weak or no Wi-Fi; changes sync when you’re back online.</p>`;
+  return `<p style="margin-top:0">Put Day Plans on your home screen so it opens like an app and still shows this week and today with weak or no Wi-Fi.</p>
+    <ul class="small" style="padding-left:18px;margin:0">
+      <li><b>iPhone or iPad (Safari):</b> tap Share (the square with an arrow), then <b>Add to Home Screen</b>.</li>
+      <li><b>Android (Chrome):</b> tap ⋮, then <b>Add to home screen</b> or <b>Install app</b>.</li>
+      <li><b>Laptop (Chrome or Edge):</b> the install icon at the right end of the address bar.</li></ul>
+    <p class="small muted" style="margin-bottom:0">Open it once with Wi-Fi after each update so the phone keeps the newest version.</p>`;
 }
 
 function syncCard() {
@@ -1881,6 +1895,9 @@ async function start() {
     }).catch(e => { console.error(e); syncState = 'error'; renderHeader(); });
   }
   if (st.sheet.url) syncSheet({ quiet: true });
+  // Phone app: keep the app's own files on the device so plans open with weak or no Wi-Fi.
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
+  window.addEventListener('online', () => renderHeader()); window.addEventListener('offline', () => renderHeader());
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && st.sheet.url && Date.now() - st.sheet.lastSync > 120000) syncSheet({ quiet: true });
   });

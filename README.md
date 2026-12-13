@@ -4,6 +4,8 @@ A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught 
 
 The bottom bar has three tabs: **Plans** (opens on **This week**, with **Today** and **Unit plans** across the top), **Assessment** (the locked teacher hub) and **Settings**.
 
+**On your phone:** add it to your home screen (iPhone Safari: Share → Add to Home Screen; Android Chrome: ⋮ → Install app). It opens like an app, and this week, today and your unit plans still show with weak or no Wi-Fi (the app's files are kept on the phone by `sw.js`; your plans were already saved in the browser). Changes sync when you're back online. Open it once with Wi-Fi after an update so the phone gets the newest version. Settings → On your phone has the same steps.
+
 - **Today**: each block from your timetable with its next lesson, links and a Done / Not done button. Not done lessons come back next class. Every class moves on its own.
 - **Prep, Other and Break blocks**: every block that isn't a class is Prep, Other (assemblies, activities) or a Break. Tap **+ Note** on one in Today for notes on that day only or for every week (Prep starts with every week, Other with that day only). To make a class an assembly for one day, tap its **⋯**, pick **Other**, and give it a name and notes.
 - **Week**: five school days at once (one column each on a laptop, stacked on a phone), with arrows for earlier and later weeks. **By subject** shows the same days class by class.

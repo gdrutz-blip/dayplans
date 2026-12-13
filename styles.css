@@ -329,7 +329,10 @@ table.hub-grid tr.flash td { animation: hubflash 1.2s ease-out; }
 .hub-eoy details { margin-top: 8px; }
 .hub-eoy form { margin-top: 6px; }
 
-/* Plans tab: This week / Today / Unit plans */
-.plan-switch { padding: 0 0 8px; max-width: 520px; }
-.plan-switch button { flex: 1; }
+/* Plans tab: This week / Today / Unit plans, as one segmented switch */
+.plan-switch { display: flex; gap: 3px; max-width: 520px; margin: 0 0 10px; padding: 3px; background: #e6eaf0; border-radius: 12px; }
+.plan-switch button { flex: 1; min-width: 0; border: 0; background: none; border-radius: 9px; padding: 7px 4px; font-size: 14px;
+  color: var(--muted); white-space: nowrap; cursor: pointer; }
+.plan-switch button.on { background: #fff; color: var(--brand); font-weight: 600; box-shadow: 0 1px 2px rgba(16,24,40,.12); }
+body.wide .plan-switch { margin-left: auto; margin-right: auto; }
 @media print { .plan-switch { display: none; } }
