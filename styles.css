@@ -328,3 +328,8 @@ table.hub-grid tr.flash td { animation: hubflash 1.2s ease-out; }
 .hub-unseen .chips select { margin-left: 6px; }
 .hub-eoy details { margin-top: 8px; }
 .hub-eoy form { margin-top: 6px; }
+
+/* Plans tab: This week / Today / Unit plans */
+.plan-switch { padding: 0 0 8px; max-width: 520px; }
+.plan-switch button { flex: 1; }
+@media print { .plan-switch { display: none; } }

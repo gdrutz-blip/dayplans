@@ -10,21 +10,19 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <title>Day Plans</title>
-<link rel="stylesheet" href="styles.css?v=26">
+<link rel="stylesheet" href="styles.css?v=27">
 </head>
 <body>
 <header id="top"></header>
 <main id="main"><p class="muted pad">Loading…</p></main>
 <nav id="tabs" hidden>
-  <button data-tab="today"><span>📅</span>Today</button>
-  <button data-tab="ahead"><span>🗓️</span>Week</button>
-  <button data-tab="plans"><span>📚</span>Plans</button>
-  <button data-tab="hub"><span>🔐</span>Hub</button>
-  <button data-tab="setup"><span>⚙️</span>Setup</button>
+  <button data-tab="ahead" data-group="today ahead plans"><span>📅</span>Plans</button>
+  <button data-tab="hub" data-group="hub"><span>📊</span>Assessment</button>
+  <button data-tab="setup" data-group="setup"><span>⚙️</span>Settings</button>
 </nav>
 <dialog id="sheet"><div id="sheetBody"></div></dialog>
 <div id="toast" hidden></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=26"></script>
+<script type="module" src="app.js?v=27"></script>
 </body>
 </html>

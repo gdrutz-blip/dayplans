@@ -7,9 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=26';
-import * as E from './engine.js?v=26';
-import * as G from './google.js?v=26';
+import * as S from './sync.js?v=27';
+import * as E from './engine.js?v=27';
+import * as G from './google.js?v=27';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
@@ -696,7 +696,7 @@ function viewGoogleSettings() {
 }
 
 
-export function title() { return 'Teacher hub'; }
+export function title() { return 'Assessment'; }
 export function headerExtra() {
   if (!h.key) return h.user && h.ring ? '<span class="sync">🔒 Locked</span>' : '';
   const n = waiting();
@@ -705,9 +705,9 @@ export function headerExtra() {
 }
 export function view() {
   document.body.classList.toggle('hub-wide', !!(h.key && h.view === 'mark' && !h.editSetup) || (h.key && h.view === 'marks' && h.marksView === 'grid'));
-  if (!S.configured()) return `<div class="card"><h3>Turn on sync first</h3><p>The teacher hub keeps its locked data in your sync account, so it needs sync. See Setup → Sync.</p></div>`;
+  if (!S.configured()) return `<div class="card"><h3>Turn on sync first</h3><p>The teacher hub keeps its locked data in your sync account, so it needs sync. See Settings → Sync.</p></div>`;
   if (!h.user) return `<div class="card"><h3>🔐 Teacher hub</h3><p>Sign in first, with the same email and password as your day plans.</p>
-    <button class="btn primary" data-act="tab" data-tab="setup">Go to Setup → Sync</button></div>`;
+    <button class="btn primary" data-act="tab" data-tab="setup">Go to Settings → Sync</button></div>`;
   if (h.setup) return viewRecoveryCode();
   if (h.ringState === 'loading' || h.ringState === 'idle') return '<p class="muted pad">Loading…</p>';
   if (h.ringState === 'error') return `<div class="card"><h3>Can’t reach your hub</h3><p>Check the internet connection, then try again.</p><button class="btn" data-h="retry">Try again</button></div>`;
