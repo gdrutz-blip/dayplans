@@ -323,3 +323,8 @@ table.hub-grid tr.flash td { animation: hubflash 1.2s ease-out; }
 .pf-open { color: #7a2e0e; }
 .hub-talk { background: #f8f9fb; }
 .hub-due { cursor: pointer; }
+
+/* Hub phase 4 */
+.hub-unseen .chips select { margin-left: 6px; }
+.hub-eoy details { margin-top: 8px; }
+.hub-eoy form { margin-top: 6px; }
