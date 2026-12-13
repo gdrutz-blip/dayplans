@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=25';
-import * as S from './sync.js?v=25';
-import { fetchSheet } from './sheets.js?v=25';
-import * as T from './timetable.js?v=25';
-import * as D from './daysheet.js?v=25';
-import * as G from './guides.js?v=25';
-import * as H from './hub.js?v=25';
+import * as E from './engine.js?v=26';
+import * as S from './sync.js?v=26';
+import { fetchSheet } from './sheets.js?v=26';
+import * as T from './timetable.js?v=26';
+import * as D from './daysheet.js?v=26';
+import * as G from './guides.js?v=26';
+import * as H from './hub.js?v=26';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -1847,6 +1847,15 @@ async function start() {
   $('#tabs').hidden = false;
   // Teacher hub: its own locked data, never part of the plan, supply plans or the plan backup.
   H.init({ render, header: () => { if (ui.tab === 'hub') renderHeader(); }, toast, active: () => ui.tab === 'hub',
+    // Lessons on a date, for "Lesson it came from" on a hub mark. Titles only; nothing from the hub comes back here.
+    lessonsOn: d => {
+      if (!d) return [];
+      const t = today(), entries = d < t ? E.pastDay(st, d) : (E.plan(st, t).days[d] || []);
+      return entries.filter(e => e.classId && (e.lessonId || e.typed)).map(e => {
+        const l = e.lessonId && st.lessons[e.lessonId];
+        return { id: l ? e.lessonId : '', title: l ? l.title : String(e.typed).split('\n')[0].slice(0, 80), cls: E.className(st, e.classId), time: e.block.time || '' };
+      });
+    },
     renderOther: () => { const a = document.activeElement; if (ui.tab !== 'hub' && !(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) render(); } });
   remember();
   render();

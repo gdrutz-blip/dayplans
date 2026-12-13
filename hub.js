@@ -7,9 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=25';
-import * as E from './engine.js?v=25';
-import * as G from './google.js?v=25';
+import * as S from './sync.js?v=26';
+import * as E from './engine.js?v=26';
+import * as G from './google.js?v=26';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
@@ -52,6 +52,7 @@ const h = {
   listCls: '', syncErr: false, needRender: false, newRow: null,
   sid: null, scope: '', stuCls: '', from: 'students', starter: {},
   parCls: '', parSid: '', editContact: null, confCls: '', round: null, withParents: false,
+  unseen: null, eoyCls: '', eoyDone: {}, noteSid: '', lessonOpts: [],
 };
 // What the hub read from your Google Sheets. Kept in memory only: shown, never saved or synced.
 const g = { state: 'off', err: '', at: 0, obs: [], review: 0, title: {}, tabs: [], assess: {}, unmatched: [], writing: false, writeErr: '', backing: false };
@@ -541,7 +542,7 @@ function evidence(sid, scope) {
   const subs = scope ? [scope] : settings().subjects;
   const out = subs.map(subject => {
     const marks = all('mark').filter(m => m.subject === subject && (m.classes || []).includes(s.cls))
-      .map(m => ({ date: m.date, kind: 'mark', unit: m.unit || '', title: m.title, tag: m.tag, value: longValue(m, m.grid?.[sid]), id: m.id }))
+      .map(m => ({ date: m.date, kind: 'mark', unit: m.unit || '', title: m.title, tag: m.tag, lesson: m.lesson ? lessonText(m.lesson) : '', value: longValue(m, m.grid?.[sid]), id: m.id }))
       .filter(x => x.value);
     const tab = g.state === 'ok' ? tabFor(subject) : '';
     const t = tab && g.assess[tab];
@@ -567,7 +568,7 @@ function byUnit(list) {
   return named.length ? [...named, ...(rest.length ? [['Other evidence', rest]] : [])] : [['', rest]];
 }
 const lineOf = x => x.kind === 'mark'
-  ? `${x.date || ''} · Mark: ${x.title}${x.tag ? ` (${x.tag})` : ''} · ${x.value}`
+  ? `${x.date || ''} · Mark: ${x.title}${x.tag ? ` (${x.tag})` : ''}${x.lesson ? ` · from lesson ${x.lesson}` : ''} · ${x.value}`
   : `${x.date || ''} · ${x.src === 'tracker' ? 'Observation (tracker)' : x.tag ? OCP[x.tag][0] : 'Note'}${x.exp ? ` · ${x.exp}` : ''}: ${x.text}`;
 const starterFor = scope => `Here is Grade 8 ${scope ? scope.toLowerCase() + ' ' : ''}evidence for one student. Write a short learning profile.`;
 function copyText(sid, scope, withParents = h.withParents) {
@@ -592,7 +593,7 @@ function viewStudents() {
   const list = students(h.stuCls);
   const subjOf = sid => all('mark').filter(m => (m.classes || []).includes(h.entries[sid]?.cls) && cellFilled(m, m.grid?.[sid])).length;
   const obsN = sid => g.obs.filter(o => o.sid === sid).length + all('note').filter(n => n.sid === sid).length;
-  return gCard('students') + classChips(h.stuCls, 'stuCls', false) + (list.length
+  return gCard('students') + classChips(h.stuCls, 'stuCls', false) + (list.length ? unseenCard() : '') + (list.length
     ? `<div class="list">${list.map(s => `<div class="item" data-h="openStudent" data-id="${s.id}"><span class="grow"><b>${esc(s.name || '(no name)')}</b>
         <span class="small muted">${subjOf(s.id)} marks · ${obsN(s.id)} observations</span></span><span class="muted">›</span></div>`).join('')}</div>`
     : `<div class="empty">No students in ${esc(h.stuCls)} yet. Add them in Class lists.</div>`);
@@ -603,7 +604,7 @@ function viewStudent() {
   const prof = profileOf(s.id), scope = h.scope, ev = evidence(s.id, scope);
   const key = s.id + '|' + scope;
   const item = x => x.kind === 'mark'
-    ? `<div class="tl mark"><span class="when">${esc(fmt(x.date))}</span><span class="grow"><b>${esc(x.title)}</b>${x.tag ? ` <span class="extra-tag">${esc(x.tag)}</span>` : ''}<br><span class="small">${esc(x.value)}</span></span></div>`
+    ? `<div class="tl mark"><span class="when">${esc(fmt(x.date))}</span><span class="grow"><b>${esc(x.title)}</b>${x.tag ? ` <span class="extra-tag">${esc(x.tag)}</span>` : ''}${x.lesson ? ` <span class="small muted">· ${esc(x.lesson)}</span>` : ''}<br><span class="small">${esc(x.value)}</span></span></div>`
     : `<div class="tl obs"><span class="when">${esc(fmt(x.date))}</span><span class="grow">${x.src === 'tracker' ? '<span class="src">Tracker</span>' : x.tag ? ocpChip(x.tag) : '<span class="src">Note</span>'}${x.exp ? ` <span class="small muted">${esc(x.exp)}</span>` : ''}<br>${esc(x.text)}</span></div>`;
   const secs = ev.map(sec => `<div class="card"><h3>${esc(sec.subject || 'General notes')}</h3>
     ${sec.sheet.length ? `<details><summary class="small"><b>${sec.sheet.length}</b> from your Assessment sheet (${esc(sec.sheetTab)} tab)</summary><div class="small">${sec.sheet.map(x => `<div class="row"><span class="grow">${esc(x.title)} <span class="muted">${esc(x.sub)}</span></span><b>${esc(x.value)}</b></div>`).join('')}</div></details>` : ''}
@@ -807,7 +808,7 @@ function viewMarks() {
     if (n.avg != null) bits.push(`average ${n.avg}%`);
     return `<div class="item" data-h="openMark" data-id="${m.id}"><div class="when">${esc(fmt(m.date))}</div><div class="grow">
       <div><b>${esc(m.title)}</b>${m.tag ? ` <span class="extra-tag">${esc(m.tag)}</span>` : ''} <span class="small muted">${esc((m.classes || []).join(', '))}</span></div>
-      <div class="small muted">${esc(howText(m.how))}</div><div class="small">${bits.join(' · ')}</div></div></div>`;
+      <div class="small muted">${esc(howText(m.how))}${m.lesson ? ` · from ${esc(lessonText(m.lesson))}` : ''}</div><div class="small">${bits.join(' · ')}</div></div></div>`;
   }).join('')}</div>`;
   return html;
 }
@@ -862,7 +863,7 @@ function viewMark() {
   const n = markCounts(m);
   return `<div class="card"><div class="row"><button class="btn ghost sm" data-h="view" data-v="marks">‹ ${esc(m.subject)} marks</button><span class="grow"></span><button class="btn sm" data-h="editSetup">Edit setup</button></div>
     <h3 style="margin-top:6px">${esc(m.title)}${m.tag ? ` <span class="extra-tag">${esc(m.tag)}</span>` : ''}</h3>
-    <div class="small muted">${esc(m.subject)} · ${esc((m.classes || []).join(', '))} · ${esc(fmt(m.date))} · ${esc(howText(how))}${m.exp ? ` · ${esc(m.exp)}` : ''}</div>
+    <div class="small muted">${esc(m.subject)} · ${esc((m.classes || []).join(', '))} · ${esc(fmt(m.date))} · ${esc(howText(how))}${m.exp ? ` · ${esc(m.exp)}` : ''}${m.lesson ? ` · from lesson ${esc(lessonText(m.lesson))}` : ''}</div>
     <div class="small" id="hubCounts">${countsLine(n)}</div></div>
     <p class="small muted pad" style="padding-top:0;padding-bottom:6px">Blank means not marked yet. Absent and Awaiting show under Follow up. Excused is left out of the average. Everything saves as you go.</p>
     ${groups.length ? quickBox(m) : ''}
@@ -1005,8 +1006,9 @@ function viewMarkSetup() {
     <label class="field">Subject<select id="mSubject">${subjects.map(x => `<option ${x === d.subject ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
     <div class="field">Class<div class="row wrap">${s.classes.map(c => `<label class="check"><input type="checkbox" class="mCls" value="${esc(c)}" ${d.classes.includes(c) ? 'checked' : ''}> ${esc(c)}</label>`).join('')}</div></div>
     <label class="field">Name<input id="mTitle" value="${esc(d.title)}" placeholder="Unit 3 test"></label>
-    <div class="row wrap"><label class="field grow">Date<input id="mDate" type="date" value="${esc(d.date)}"></label>
+    <div class="row wrap"><label class="field grow">Date<input id="mDate" type="date" value="${esc(d.date)}" data-hchg="markDate"></label>
       <label class="field grow">Kind (optional)<select id="mTag"><option value=""></option>${TAGS.map(t => `<option ${t === d.tag ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+    ${lessonField(d)}
     <label class="field">Expectations it covers (optional)<input id="mExp" value="${esc(d.exp)}" placeholder="B2.1, B2.3"></label>
     <label class="field">Unit (optional)<input id="mUnit" value="${esc(d.unit || '')}" placeholder="Unit 5: Proportional reasoning"></label>
     <div class="section-title" style="margin-left:0">How you marked it (pick one or more)</div>
@@ -1046,6 +1048,7 @@ function readSetup() {
   const d = draft;
   d.subject = $('#mSubject').value; d.classes = [...document.querySelectorAll('.mCls:checked')].map(x => x.value);
   d.title = $('#mTitle').value.trim(); d.date = $('#mDate').value || today(); d.tag = $('#mTag').value; d.exp = $('#mExp').value.trim(); d.unit = $('#mUnit').value.trim();
+  const ls = $('#mLesson'); if (ls) { const o = h.lessonOpts.find(x => (x.id || 'typed') + '|' + x.title === ls.value); d.lesson = o ? { id: o.id || '', title: o.title, cls: o.cls || '' } : null; }
   const out = Number($('#hOut').value) || 100;
   d.how = {
     score: $('#hScore').checked ? { out } : null, level: $('#hLevel').checked,
@@ -1099,7 +1102,7 @@ function viewNotes() {
   const list = students(h.notesCls);
   const notes = all('note').filter(n => h.entries[n.sid]?.cls === h.notesCls).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.t - a.t);
   return classChips(h.notesCls, 'notesCls', false) + (list.length ? `<form class="card" data-hform="note">
-    <div class="row wrap"><label class="field grow">Student<select id="nStudent">${list.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
+    <div class="row wrap"><label class="field grow">Student<select id="nStudent">${list.map(s => `<option value="${s.id}" ${s.id === h.noteSid ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
     <label class="field grow">Subject<select id="nSubject"><option value="">Any</option>${settings().subjects.map(s => `<option>${esc(s)}</option>`).join('')}</select></label></div>
     <label class="field">Note<textarea id="nText" rows="3" placeholder="Explained the strategy to a partner using a number line"></textarea></label>
     <div class="field">Kind (optional)<div class="chips ocp-pick">${Object.entries(OCP).map(([k, [t, c]]) => `<label class="ocp-opt ocp-${c}"><input type="radio" name="nTag" value="${k}"> ${t}</label>`).join('')}<label class="ocp-opt"><input type="radio" name="nTag" value="" checked> None</label></div></div>
@@ -1133,7 +1136,8 @@ function viewSettings() {
       <button class="btn ghost" data-h="resync">Reload everything from sync</button></div>
       <p class="small muted">The backup file is locked: it opens only in this hub with your passphrase. With Google connected, a copy also goes to your Drive once a day.</p></div>
     <div class="card"><h3>Export marks</h3><p class="small muted">A spreadsheet file (.csv) with a row per student and a column per mark, codes included. Opens in Excel or Google Sheets.</p>
-      <button class="btn" data-h="exportAll">⬇ All subjects, all classes</button></div>`;
+      <button class="btn" data-h="exportAll">⬇ All subjects, all classes</button></div>
+    ${eoyCard()}`;
 }
 
 // ---------------- parent contacts and conference notes (phase 3) ----------------
@@ -1336,8 +1340,117 @@ function saveConf(patch) {
   put(next);
 }
 
+// ---------------- phase 4: who haven't I seen, lessons on marks, end of year ----------------
+// Last time each student showed up in an observation (hub quick notes, plus your Observation Tracker when connected).
+function lastSeen(sid, subject) {
+  const fits = x => !subject || !x.subject || sameSubject(x.subject, subject);
+  const dates = [...all('note').filter(n => n.sid === sid && (!subject || n.subject === subject || !n.subject)).map(n => n.date),
+    ...g.obs.filter(o => o.sid === sid && fits(o)).map(o => o.date)].filter(Boolean).sort();
+  return dates.at(-1) || '';
+}
+function unseen(cls, days, subject) {
+  const since = E.addDays(today(), -days);
+  return students(cls).map(s => ({ s, last: lastSeen(s.id, subject) })).filter(x => !x.last || x.last < since)
+    .sort((a, b) => (a.last || '').localeCompare(b.last || '') || a.s.name.localeCompare(b.s.name));
+}
+function unseenCard() {
+  if (!h.unseen) return `<div class="row wrap pad"><button class="btn" data-h="unseenOpen">👀 Who haven’t I seen lately?</button></div>`;
+  const { days, subject } = h.unseen, list = unseen(h.stuCls, days, subject), n = students(h.stuCls).length;
+  return `<div class="card hub-unseen"><div class="row wrap"><h3 class="grow" style="margin:0">Not seen in ${days === 7 ? 'a week' : 'two weeks'}</h3><button class="btn ghost sm" data-h="unseenClose">Hide</button></div>
+    <div class="chips">${[[7, '1 week'], [14, '2 weeks']].map(([d, t]) => `<button class="${days === d ? 'on' : ''}" data-h="unseenDays" data-d="${d}">${t}</button>`).join('')}
+      <select class="hub-in" data-hchg="unseenSubject" aria-label="Subject"><option value="">Any subject</option>${settings().subjects.map(x => `<option ${x === subject ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+    <p class="small muted" style="margin:0 0 6px">${list.length} of ${n} in ${esc(h.stuCls)}${subject ? ` for ${esc(subject)}` : ''}. Counts your quick notes${g.state === 'ok' ? ' and Observation Tracker' : ' (connect Google to count your Observation Tracker too)'}.</p>
+    ${list.length ? list.map(({ s, last }) => `<div class="row pf-row"><span class="grow"><a href="#" data-h="openStudent" data-id="${s.id}"><b>${esc(s.name)}</b></a><br><span class="small muted">${last ? 'Last seen ' + esc(fmt(last)) : 'No observations yet'}</span></span>
+      <button class="btn sm" data-h="noteFor" data-id="${s.id}">+ Note</button></div>`).join('') : '<p class="small">Everyone has an observation in that time. 👍</p>'}</div>`;
+}
+
+// Day planner lessons on a date, for "Lesson it came from". Lesson titles only, no student data.
+function lessonOptions(date, cur) {
+  let list = [];
+  try { list = ctx.lessonsOn ? ctx.lessonsOn(date) || [] : []; } catch (e) { console.error(e); }
+  const key = x => (x.id || 'typed') + '|' + x.title;
+  if (cur && !list.some(x => key(x) === key(cur))) list.unshift(cur);
+  h.lessonOpts = list;
+  return list.map(x => ({ ...x, key: key(x) }));
+}
+const lessonText = l => (l ? `${l.cls ? l.cls + ': ' : ''}${l.title}` : '');
+function lessonField(d) {
+  const opts = lessonOptions(d.date, d.lesson), cur = d.lesson ? (d.lesson.id || 'typed') + '|' + d.lesson.title : '';
+  return `<label class="field">Lesson it came from (optional)<select id="mLesson"><option value="">${opts.length ? 'None' : 'No day planner lessons on this date'}</option>${opts.map(x => `<option value="${esc(x.key)}" ${x.key === cur ? 'selected' : ''}>${esc(lessonText(x))}${x.time ? ' · ' + esc(x.time) : ''}</option>`).join('')}</select></label>`;
+}
+
+// End of year: everything on one class, as one spreadsheet, then a clear-out.
+const classStudents = cls => all('student').filter(s => s.cls === cls);
+function everythingRows(cls) {
+  const rows = [['Class', 'Student', 'Date', 'Kind', 'Subject', 'Unit', 'Title', 'Details']];
+  const rounds = Object.fromEntries(all('confev').map(r => [r.id, r.name]));
+  classStudents(cls).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).forEach(s => {
+    const name = s.name + (s.gone ? ' (removed)' : ''), add = (...r) => rows.push([cls, name, ...r]);
+    const prof = profileOf(s.id);
+    PROFILE.forEach(([k, t]) => { if (prof[k]) add('', 'Profile', '', '', t, prof[k]); });
+    const fam = familyOf(s.id); if (fam.who) add('', 'Who to contact', '', '', '', fam.who);
+    const items = [];
+    all('mark').filter(m => (m.classes || []).includes(cls)).forEach(m => {
+      const v = longValue(m, m.grid?.[s.id]); if (!v) return;
+      items.push([m.date, 'Mark' + (m.tag ? ` (${m.tag})` : ''), m.subject, m.unit || '', m.title + (m.lesson ? ` [lesson: ${lessonText(m.lesson)}]` : ''), v]);
+    });
+    all('note').filter(n => n.sid === s.id).forEach(n => items.push([n.date, n.tag && OCP[n.tag] ? OCP[n.tag][0] : 'Note', n.subject || '', '', '', n.text]));
+    g.obs.filter(o => o.sid === s.id).forEach(o => items.push([o.date, 'Observation (tracker)', o.subject || '', o.unit || '', o.exp || '', o.text]));
+    all('contact').filter(c => c.sid === s.id).forEach(c => items.push([c.date, 'Parent contact', '', '', c.about || '',
+      [contactLine(c), c.text, c.follow && `Follow-up ${c.done ? 'done' : 'due ' + c.follow}${c.followText ? ': ' + c.followText : ''}`].filter(Boolean).join(' · ')]));
+    all('conf').filter(c => c.sid === s.id && (c.status || confHasNotes(c))).forEach(c => items.push([c.date || '', 'Conference', '', '', rounds[c.ev] || 'Conference',
+      [c.status && CONF_STATUS[c.status]?.[0], c.who && 'With ' + c.who, ...CONF_FIELDS.filter(([k]) => c[k]).map(([k, t]) => `${t}: ${c[k]}`)].filter(Boolean).join(' · ')]));
+    items.sort((a, b) => (a[0] || '').localeCompare(b[0] || '')).forEach(r => add(...r));
+  });
+  return rows;
+}
+function exportEverything(cls) {
+  const rows = everythingRows(cls);
+  download(`hub-everything-${cls}-${today()}.csv`.replace(/[^\w.-]+/g, '-'), csvText(rows));
+  h.eoyDone[cls] = true;
+  return rows.length - 1;
+}
+// Takes one class's students and everything about them out of the hub. Marks shared with another class keep that class.
+function clearClass(cls) {
+  const sids = new Set(classStudents(cls).map(s => s.id));
+  let n = 0;
+  const drop = id => { if (h.entries[id]) { remove(id); n++; } };
+  sids.forEach(sid => { drop(sid); drop('prof_' + sid); drop('fam_' + sid); });
+  all('note').concat(all('contact'), all('conf')).filter(e => sids.has(e.sid)).forEach(e => drop(e.id));
+  all('mark').filter(m => (m.classes || []).includes(cls)).forEach(m => {
+    const rest = m.classes.filter(c => c !== cls);
+    if (!rest.length) return drop(m.id);
+    const grid = Object.fromEntries(Object.entries(m.grid || {}).filter(([sid]) => !sids.has(sid)));
+    put({ ...m, classes: rest, grid }); n++;
+  });
+  delete h.eoyDone[cls];
+  return { students: sids.size, items: n };
+}
+function eoyCard() {
+  const cl = settings().classes;
+  if (!cl.includes(h.eoyCls)) h.eoyCls = cl[0];
+  const cls = h.eoyCls, n = classStudents(cls).length, done = !!h.eoyDone[cls];
+  return `<div class="card hub-eoy"><h3>End of year</h3>
+    <p class="small muted">Download everything on a class first, then clear it out so last year’s students don’t stay in your account.</p>
+    ${classChips(cls, 'eoyCls', false)}
+    <div class="row wrap"><button class="btn" data-h="eoyExport">⬇ Everything for ${esc(cls)} (.csv)</button><button class="btn ghost" data-h="eoyMarks">⬇ ${esc(cls)} marks spreadsheet</button></div>
+    <p class="small muted">One row per mark, note, observation, parent contact and conference, by student and date, plus profiles.</p>
+    <details ${done ? 'open' : ''}><summary class="small"><b>Clear out ${esc(cls)}</b></summary>
+      ${done ? `<form data-hform="eoyClear"><p class="small">This removes ${n} student${n === 1 ? '' : 's'} in ${esc(cls)} and everything about them: marks, notes, profiles, parent contacts and conference notes, on every device. Marks you gave to more than one class stay for the other class. Your Google Sheets aren’t touched. Locked backups made before today still hold them (your own downloads, and Drive copies until they age out after four weeks).</p>
+        <label class="field">Type ${esc(cls)} to confirm<input id="eoyConfirm" class="input" autocomplete="off"></label>
+        <button class="btn danger" type="submit">Clear out ${esc(cls)}</button></form>`
+        : `<p class="small">Download everything for ${esc(cls)} first (the button above). Then the clear-out opens here.</p>`}</details></div>`;
+}
+
 // ---------------- actions ----------------
 const H = {
+  unseenOpen: () => { h.unseen = { days: 14, subject: '' }; ctx.render(); },
+  unseenClose: () => { h.unseen = null; ctx.render(); },
+  unseenDays: d => { h.unseen.days = Number(d.d); ctx.render(); },
+  noteFor: d => { const s = h.entries[d.id]; if (!s) return; h.notesCls = s.cls; h.noteSid = s.id; h.view = 'notes'; ctx.render(); window.scrollTo(0, 0); if (h.unseen?.subject && $('#nSubject')) $('#nSubject').value = h.unseen.subject; $('#nText')?.focus(); },
+  eoyCls: d => { h.eoyCls = d.c; ctx.render(); },
+  eoyExport: () => { const n = exportEverything(h.eoyCls); ctx.toast(`Downloaded ${n} row${n === 1 ? '' : 's'} for ${h.eoyCls}`); ctx.render(); },
+  eoyMarks: () => { const r = exportMarks(settings().subjects, h.eoyCls); ctx.toast(r.marks ? `Downloaded ${r.marks} mark${r.marks > 1 ? 's' : ''}` : 'No marks to export yet'); },
   retry: () => onUser(h.user),
   lock: () => lock(),
   mode: d => { h.mode = d.m; h.err = ''; ctx.render(); },
@@ -1481,6 +1594,13 @@ function onClick(e) {
 }
 
 const FORMS = {
+  eoyClear: () => {
+    const cls = h.eoyCls, typed = ($('#eoyConfirm')?.value || '').trim();
+    if (!h.eoyDone[cls]) return ctx.toast(`Download everything for ${cls} first.`);
+    if (typed.toLowerCase() !== cls.toLowerCase()) return ctx.toast(`Type ${cls} to confirm.`);
+    const r = clearClass(cls);
+    ctx.toast(`Cleared ${r.students} student${r.students === 1 ? '' : 's'} from ${cls}`); ctx.render();
+  },
   quick: () => quickEnter(),
   create: () => { const p1 = $('#hp1').value, p2 = $('#hp2').value; return busy('Locking…', async () => {
     checkNewPass(p1, p2);
@@ -1556,6 +1676,8 @@ function onSubmit(e) {
 }
 
 const CHG = {
+  unseenSubject: (d, el) => { h.unseen.subject = el.value; ctx.render(); },
+  markDate: () => { if (!draft) return; readSetup(); if (draft.lesson && !lessonOptions(draft.date).some(x => x.key === (draft.lesson.id || 'typed') + '|' + draft.lesson.title)) draft.lesson = null; ctx.render(); },
   quickF: (d, el) => { quick.f = el.value; const m = h.entries[h.markId]; const f = m && quickField(m); const inp = $('#hubQuick'); if (inp && f) inp.placeholder = f.f === 'score' ? 'al 37' : f.f === 'comment' ? 'al Great work' : 'al 3+'; quickPreview(); inp?.focus(); },
   codeSaved: (d, el) => { const b = $('#hubFinish'); if (b) b.disabled = !el.checked; },
   useTpl: (d, el) => {
@@ -1622,4 +1744,4 @@ function onChange(e) {
 }
 
 // For tests only.
-export const _test = { followUps, exportContacts, exportConf, parentLines, confOrder, quick, quickParse, h, g, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote, matchName, parseAssess, copyText, exportMarks, writeMarks, backupIfDue, gLoad, markParts, hashOf };
+export const _test = { lastSeen, unseen, everythingRows, clearClass, lessonOptions, followUps, exportContacts, exportConf, parentLines, confOrder, quick, quickParse, h, g, cache: () => cache, makeCode, normCode, openWithPass, openWithCode, keyFits, flush, onRemote, matchName, parseAssess, copyText, exportMarks, writeMarks, backupIfDue, gLoad, markParts, hashOf };

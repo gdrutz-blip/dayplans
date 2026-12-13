@@ -77,7 +77,7 @@ Without this step, each device keeps its own ticks. To sync them:
 
 The free Spark plan is far more than one teacher needs.
 
-## 5. Teacher hub (marks, class lists, quick notes, parents, conferences)
+## 5. Teacher hub (marks, class lists, quick notes, parents, conferences, end of year)
 
 The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and works with the same sign-in. Nothing extra to set up in Firebase: the rules from step 4 already cover it.
 
@@ -92,6 +92,9 @@ The **🔐 Hub** tab is a private space for marks. It needs sync (step 4) and wo
 9. **Parents** logs each call, email, meeting or note home: who it was with, who reached out, what it was about and what was said. Add a **Follow up on** date and it shows under **Follow-ups** until you tap **✓ Done**. Follow-ups that are due show as a count on the Parents tab and on Today (a count only, no names, and only while the hub is unlocked). **⬇ contacts (.csv)** downloads a class's log.
 10. **Conferences**: start a round (like "Fall conferences 2026"), then each student gets a page: day and time, Booked / Came / Didn't come / Moved, who came, an "invite for extra time" tick, and notes (what they showed, strengths you named, next steps, what the family said, other notes) with an optional follow-up. The list sorts by time, ‹ › step through students, and you can print the class schedule or download the notes as a CSV.
 11. Each student's page has **Parents and conferences**: a box for who to contact and how, their contact log and conference notes. **📋 Copy all** leaves these out unless you tick **Include parent contacts and conference notes** (the who-to-contact box is never copied).
+12. **👀 Who haven't I seen lately?** on Students lists the class's students with no observation in the last week or two (any subject or one), counting quick notes and your Observation Tracker when Google is connected. It shows only when you tap it, and **+ Note** opens Quick notes with that student picked.
+13. When you add a mark, **Lesson it came from** lists the day planner lessons on the mark's date (handy for exit tickets). The lesson shows on the mark, the student page and in Copy all.
+14. **End of year** (⚙ Hub): pick a class, **⬇ Everything** downloads one spreadsheet with every mark, note, observation, parent contact, conference note and profile, by student and date. After that download, **Clear out** opens: type the class name to remove those students and everything about them from the hub. Your Google Sheets aren't touched, and older locked backups still hold them until they age out.
 
 How it's kept safe:
 
