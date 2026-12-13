@@ -307,3 +307,10 @@ table.hub-grid th.sheet, table.hub-grid td.sheet { background: #f6f7f9; color: #
 .hub-g { padding-top: 10px; padding-bottom: 10px; }
 .hub-match { border-top: 1px solid var(--line); padding: 6px 0; }
 .hub-match select { max-width: 220px; }
+/* Hub quick entry */
+.hub-quick { padding: 10px 12px; }
+.hub-quick .input { font-size: 18px; }
+.hub-quick-out { min-height: 2.6em; margin-top: 6px; }
+.hub-quick .warn { color: #b42318; }
+table.hub-grid tr.flash td { animation: hubflash 1.2s ease-out; }
+@keyframes hubflash { from { background: #fff4b8; } to { background: transparent; } }
