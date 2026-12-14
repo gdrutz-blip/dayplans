@@ -346,7 +346,6 @@ body.wide .plan-switch { margin-left: auto; margin-right: auto; }
 .more-opts > summary::-webkit-details-marker { display: none; }
 .more-opts > summary::before { content: '▸ '; }
 .more-opts[open] > summary::before { content: '▾ '; }
-/* Week view: a period's Notes, clipped to 3 lines with … until tapped */
+/* Week view: a period's Notes, clipped to 3 lines with …; a tap opens the period */
 .wnotes { font-size: 12px; line-height: 1.3; color: #344054; margin-top: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; cursor: pointer; }
-.wnotes.open { display: block; -webkit-line-clamp: unset; }
 .wnotes a { font-weight: 600; }

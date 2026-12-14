@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=30';
-import * as S from './sync.js?v=30';
-import { fetchSheet } from './sheets.js?v=30';
-import * as T from './timetable.js?v=30';
-import * as D from './daysheet.js?v=30';
-import * as G from './guides.js?v=30';
-import * as H from './hub.js?v=30';
+import * as E from './engine.js?v=31';
+import * as S from './sync.js?v=31';
+import { fetchSheet } from './sheets.js?v=31';
+import * as T from './timetable.js?v=31';
+import * as D from './daysheet.js?v=31';
+import * as G from './guides.js?v=31';
+import * as H from './hub.js?v=31';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -15,7 +15,7 @@ let st = loadLocal();
 // Saturday and Sunday never show: a weekend date moves to the weekday in that direction (Monday going forward).
 const weekdayOf = (d, dir = 1) => { while ([0, 6].includes(E.weekday(d))) d = E.addDays(d, dir); return d; };
 // The app opens on Week, Monday to Friday (his ask, Dec 11).
-const ui = { tab: 'ahead', date: weekdayOf(E.todayISO()), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null, notesOpen: new Set() };
+const ui = { tab: 'ahead', date: weekdayOf(E.todayISO()), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null };
 let syncState = 'local';
 let pushTimer = null, shareTimer = null;
 // Undo: the saved state before each change, newest last (Ctrl+Z / Cmd+Z, or Undo on the message).
@@ -520,8 +520,9 @@ function weekRow(e, d, t) {
   const state = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const rems = E.remindersFor(st, d, b.id);
   const remLine = rems.length ? `<div class="wrem">${rems.map(r => `<span class="${r.done ? 'done' : ''}">📝 ${esc(r.text)}</span>`).join('')}</div>` : '';
-  const notes = E.moreFor(st, d, b.id, e.lessonId), nk = `${d}|${b.id}`;
-  const noteLine = notes ? `<div class="wnotes ${ui.notesOpen.has(nk) ? 'open' : ''}" data-act="notesToggle" data-key="${esc(nk)}" title="Tap to show all">${linkify(notes)}</div>` : '';
+  // Notes, clipped to 3 lines. A tap opens the period's sheet like the lesson does; a link in them opens the link.
+  const notes = E.moreFor(st, d, b.id, e.lessonId);
+  const noteLine = notes ? `<div class="wnotes">${linkify(notes)}</div>` : '';
   return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
     <span class="wtime">${time}</span>
     <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${noteLine}${remLine}</div>
@@ -1446,11 +1447,6 @@ const A = {
   tab: d => { ui.tab = d.tab; ui.weekSheet = false; if (d.tab === 'today') ui.date = weekdayOf(today()); render(); window.scrollTo(0, 0); },
   day: d => { const n = Number(d.n); ui.date = weekdayOf(E.addDays(ui.date, n), n < 0 ? -1 : 1); render(); },
   goToday: () => { ui.date = weekdayOf(today()); render(); },
-  notesToggle: (d, el, ev) => {
-    if (ev?.target?.closest?.('a')) return; // a link in the notes opens; the tap doesn't fold
-    ui.notesOpen.has(d.key) ? ui.notesOpen.delete(d.key) : ui.notesOpen.add(d.key);
-    el.classList.toggle('open', ui.notesOpen.has(d.key));
-  },
   toggle: d => { ui.open.has(d.key) ? ui.open.delete(d.key) : ui.open.add(d.key); renderSupply.snap ? renderSupply(renderSupply.snap) : render(); },
   expandAll: () => { const closed = ui.open.has('closed'); ui.open.clear(); if (!closed) ui.open.add('closed'); renderSupply(renderSupply.snap); },
   supplyCopyText: async () => { if (await copyText(D.supplyText(renderSupply.snap))) toast('Copied. Paste it anywhere.'); else toast('Could not copy on this device. Use Print instead.'); },
@@ -1785,6 +1781,7 @@ document.addEventListener('click', e => {
   if (tab) return A.tab({ tab: tab.dataset.tab });
   const el = e.target.closest('[data-act]');
   if (!el || el.tagName === 'A' && !el.dataset.act) return;
+  if (e.target.closest('.wnotes a')) return; // a link in Week notes opens the link, not the sheet
   if (el.tagName === 'A') e.preventDefault();
   const fn = A[el.dataset.act];
   if (fn) fn({ ...el.dataset }, el, e);
