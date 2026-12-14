@@ -336,3 +336,17 @@ table.hub-grid tr.flash td { animation: hubflash 1.2s ease-out; }
 .plan-switch button.on { background: #fff; color: var(--brand); font-weight: 600; box-shadow: 0 1px 2px rgba(16,24,40,.12); }
 body.wide .plan-switch { margin-left: auto; margin-right: auto; }
 @media print { .plan-switch { display: none; } }
+/* Period sheet: Notes typed straight in, the rest folded under More options */
+.notes-head { align-items: baseline; }
+.notes-in { width: 100%; resize: vertical; font-size: 15px; line-height: 1.35; }
+.notes-links { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 14px; }
+.notes-links a { font-weight: 600; }
+.more-opts { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.more-opts > summary { cursor: pointer; font-weight: 600; color: var(--muted); padding: 6px 0; list-style: none; }
+.more-opts > summary::-webkit-details-marker { display: none; }
+.more-opts > summary::before { content: '▸ '; }
+.more-opts[open] > summary::before { content: '▾ '; }
+/* Week view: a period's Notes, clipped to 3 lines with … until tapped */
+.wnotes { font-size: 12px; line-height: 1.3; color: #344054; margin-top: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; cursor: pointer; }
+.wnotes.open { display: block; -webkit-line-clamp: unset; }
+.wnotes a { font-weight: 600; }

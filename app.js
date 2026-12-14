@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=29';
-import * as S from './sync.js?v=29';
-import { fetchSheet } from './sheets.js?v=29';
-import * as T from './timetable.js?v=29';
-import * as D from './daysheet.js?v=29';
-import * as G from './guides.js?v=29';
-import * as H from './hub.js?v=29';
+import * as E from './engine.js?v=30';
+import * as S from './sync.js?v=30';
+import { fetchSheet } from './sheets.js?v=30';
+import * as T from './timetable.js?v=30';
+import * as D from './daysheet.js?v=30';
+import * as G from './guides.js?v=30';
+import * as H from './hub.js?v=30';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -15,7 +15,7 @@ let st = loadLocal();
 // Saturday and Sunday never show: a weekend date moves to the weekday in that direction (Monday going forward).
 const weekdayOf = (d, dir = 1) => { while ([0, 6].includes(E.weekday(d))) d = E.addDays(d, dir); return d; };
 // The app opens on Week, Monday to Friday (his ask, Dec 11).
-const ui = { tab: 'ahead', date: weekdayOf(E.todayISO()), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null, moreEdit: null };
+const ui = { tab: 'ahead', date: weekdayOf(E.todayISO()), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null, notesOpen: new Set() };
 let syncState = 'local';
 let pushTimer = null, shareTimer = null;
 // Undo: the saved state before each change, newest last (Ctrl+Z / Cmd+Z, or Undo on the message).
@@ -520,9 +520,11 @@ function weekRow(e, d, t) {
   const state = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const rems = E.remindersFor(st, d, b.id);
   const remLine = rems.length ? `<div class="wrem">${rems.map(r => `<span class="${r.done ? 'done' : ''}">📝 ${esc(r.text)}</span>`).join('')}</div>` : '';
+  const notes = E.moreFor(st, d, b.id, e.lessonId), nk = `${d}|${b.id}`;
+  const noteLine = notes ? `<div class="wnotes ${ui.notesOpen.has(nk) ? 'open' : ''}" data-act="notesToggle" data-key="${esc(nk)}" title="Tap to show all">${linkify(notes)}</div>` : '';
   return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
     <span class="wtime">${time}</span>
-    <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${remLine}</div>
+    <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${noteLine}${remLine}</div>
     ${past || e.typed ? '' : `<span class="grip" data-act="grip" ${where} data-lesson="${e.lessonId || ''}" aria-label="Drag to another day">⠿</span>`}</div>`;
 }
 
@@ -735,7 +737,7 @@ function renderLessonSheet() {
     <label class="field">Title<input id="lTitle" ${ro} value="${esc(data.title)}" placeholder="${data.extra ? 'Review: ratios' : 'Lesson title'}"></label>
     <label class="field">Short note (what the plan shows)<input id="lNote" ${ro} value="${esc(data.note)}" placeholder="Warm-up, p. 42 #1–6"></label>
     <label class="field">Full instructions (optional, for supply)<textarea id="lDetails" ${ro}>${esc(data.details)}</textarea></label>
-    <label class="field">More notes and links (only shown when you tap in, and in the supply plan)<textarea id="lMore" rows="3">${esc(data.more || '')}</textarea></label>
+    <label class="field">Notes (shown on Week and in the supply plan)<textarea id="lMore" rows="3">${esc(data.more || '')}</textarea></label>
     <div class="field">Files and links
       ${data.links.map((k, i) => `<div class="link-edit"><a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label)}</a>
         ${fromSheet ? '' : `<button class="btn sm danger" data-act="dLinkDel" data-i="${i}">Remove</button>`}</div>`).join('') || '<div class="small muted">None yet.</div>'}
@@ -891,16 +893,17 @@ function anchorSheet(id, classId) {
 }
 
 function blockMenu(blockId, date, lessonId) {
-  ui.moreEdit = null;
   const cur = E.blocksFor(st, date).find(b => b.id === blockId);
   if (!cur) return;
   if (cur.oneOff) return oneOffSheet(cur, date, lessonId);
   const base = (st.timetable[E.dayKey(st, date)] || []).find(b => b.id === blockId);
   if (!base) return;
   const l = st.lessons[lessonId];
+  // On top: the plan for the period and its Notes. Everything else waits under More options.
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(base.time)}</h2>
     ${cur.classId && date >= today() ? planBox(cur, date, l) : l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
     ${cur.classId ? moreBox(date, blockId, l?.id, date >= today()) : ''}
+    ${moreOptions(`
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}` : ''}
     ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
     ${cur.classId && date >= today() ? swapBox(cur, date) : ''}
@@ -915,8 +918,11 @@ function blockMenu(blockId, date, lessonId) {
       <label class="field">What is it? It shows as the title, like a lesson<input id="ovName" placeholder="Class Celebration" value="${esc(st.dayNotes[date]?.[blockId]?.label || '')}"></label>
       <label class="field">Notes for this day (optional)<textarea id="ovNotes" rows="3" placeholder="Gym, 10:00. Bring the class at 9:55.">${esc(st.dayNotes[date]?.[blockId]?.notes || '')}</textarea></label></div>
     <div class="actions"><button class="btn primary" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
-    ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : `<button class="btn" data-act="closeSheet">Cancel</button>`}</div>`);
+    ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : ''}</div>`, !cur.classId)}
+    <div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
 }
+// The rarer choices in a period's sheet, folded away until tapped open.
+const moreOptions = (inner, open) => `<details class="more-opts" ${open ? 'open' : ''}><summary>More options</summary>${inner}</details>`;
 
 // ---------------- typing what a class period does for one day ----------------
 // The first thing in a class period's sheet: one box. Enter saves it for that day only. It shows everywhere,
@@ -924,13 +930,13 @@ function blockMenu(blockId, date, lessonId) {
 function planBox(cur, date, l) {
   const typed = E.dayPlanFor(st, date, cur.id);
   const name = E.className(st, cur.classId);
-  const hint = typed ? `For ${E.fmtDate(date)} only. Clear the box and save to go back to the planned lesson.`
+  const hint = typed ? ''
     : l ? `Type over it to do something else on ${E.fmtDate(date)}. “${l.title}” then moves to the next ${name} class.`
     : `For ${E.fmtDate(date)} only. It shows on Today, Week, the day sheet and the supply plan.`;
   return `<form data-form="planType" data-date="${date}" data-block="${cur.id}" data-lesson="${l?.id || ''}">
-    <label class="section-title" for="ptIn" style="display:block">${chip(cur.classId)} What's the plan for this period?</label>
+    <label class="section-title" for="ptIn" style="display:block">${chip(cur.classId)}</label>
     <div class="rem-add"><input id="ptIn" class="input" name="t" maxlength="300" autocomplete="off" enterkeyhint="done" value="${esc(typed || l?.title || '')}" placeholder="Review cards"><button class="btn primary">Save</button></div>
-    <p class="small muted" style="margin:4px 0 0">${esc(hint)}</p></form>`;
+    ${hint ? `<p class="small muted" style="margin:4px 0 0">${esc(hint)}</p>` : ''}</form>`;
 }
 function savePlanType(f) {
   const d = f.dataset, text = f.querySelector('input').value.trim();
@@ -970,25 +976,37 @@ function swapBox(cur, date) {
     <p class="small muted">Each class keeps its own lesson, notes and reminders. Only that day changes.</p>`;
 }
 
-// ---------------- more notes and links, shown only when you tap in ----------------
+// ---------------- Notes: typed straight into the sheet, saved as you go ----------------
+// On a lesson they belong to the lesson (they move with it); on a typed or free period, to that day.
+// They show on the Week view and in supply plans, never on the printed week.
+const urlsIn = t => [...new Set(String(t || '').match(/https?:\/\/[^\s<]+/g) || [])].map(u => u.replace(/[.,;:!?)]+$/, ''));
+const notesLinks = t => urlsIn(t).map(u => linkify(u)).join('');
 function moreBox(date, blockId, lessonId, edit) {
   const text = E.moreFor(st, date, blockId, lessonId);
-  const k = `${date}|${blockId}`, where = `data-date="${date}" data-block="${blockId}" data-lesson="${lessonId || ''}"`;
-  const editing = edit && ui.moreEdit === k;
-  if (!text && !edit) return '';
-  const hint = `Only shown here and in the supply plan. ${lessonId ? 'Stays with this lesson if it moves.' : `For ${E.fmtDate(date)} only.`}`;
-  return `<div data-more="${k}"><div class="section-title">More notes and links</div>
-    ${editing ? `<form data-form="moreSave" ${where}><textarea id="moreIn" class="input" rows="4" placeholder="Slides: paste the link&#10;Answer key in the blue folder">${esc(text)}</textarea>
-      <p class="small muted" style="margin:4px 0">${esc(hint)}</p>
-      <div class="actions"><button type="button" class="btn" data-act="moreCancel" ${where}>Cancel</button><button class="btn primary">Save</button></div></form>`
-    : text ? `<div class="more-view">${linkify(text)}</div>${edit ? `<button class="btn ghost sm rem-open" data-act="moreEdit" ${where}>✎ Edit notes and links</button>` : ''}`
-    : `<button class="btn ghost sm rem-open" data-act="moreEdit" ${where}>+ Add notes or links</button>`}</div>`;
+  const k = `${date}|${blockId}`;
+  if (!edit) return text ? `<div class="section-title">Notes</div><div class="more-view">${linkify(text)}</div>` : '';
+  const rows = Math.min(10, Math.max(3, text.split('\n').length + 1));
+  return `<div data-more="${k}"><div class="row notes-head"><label class="section-title grow" for="moreIn">Notes</label><span class="small muted" id="notesState"></span></div>
+    <textarea id="moreIn" class="input notes-in" rows="${rows}" data-date="${date}" data-block="${blockId}" data-lesson="${lessonId || ''}" placeholder="Slides: paste the link&#10;Answer key in the blue folder">${esc(text)}</textarea>
+    <div class="notes-links" id="notesLinks">${notesLinks(text)}</div></div>`;
 }
-function refreshMore(d, focus) {
-  const box = $('#sheetBody')?.querySelector(`[data-more="${d.date}|${d.block}"]`); if (!box) return;
-  box.outerHTML = moreBox(d.date, d.block, d.lesson, true);
-  if (focus) $('#moreIn')?.focus();
+let notesTimer = null;
+function saveNotes(ta) {
+  clearTimeout(notesTimer); notesTimer = null;
+  if (!ta) return;
+  const d = ta.dataset;
+  if (ta.value.trim() === E.moreFor(st, d.date, d.block, d.lesson)) return;
+  E.setMore(st, d.date, d.block, d.lesson, ta.value);
+  save();
+  if (ta.isConnected) { const s = $('#notesState'); if (s) s.textContent = 'Saved'; const lk = $('#notesLinks'); if (lk) lk.innerHTML = notesLinks(ta.value); }
 }
+document.addEventListener('input', e => {
+  if (e.target.id !== 'moreIn') return;
+  const ta = e.target, s = $('#notesState'); if (s) s.textContent = '';
+  clearTimeout(notesTimer); notesTimer = setTimeout(() => saveNotes(ta), 800);
+});
+document.addEventListener('focusout', e => { if (e.target.id === 'moreIn') saveNotes(e.target); });
+sheet().addEventListener('close', () => saveNotes($('#moreIn')));
 
 // ---------------- moving a lesson to another day ----------------
 // The class's lessons fill its periods in order. So moving a lesson later frees its period (the lesson
@@ -1040,11 +1058,12 @@ function oneOffSheet(cur, date, lessonId) {
     <p class="muted" style="margin-top:0">${esc(what)}, ${cur.joined ? 'periods joined into one' : 'added'} for this day only.</p>
     ${cur.classId && date >= today() ? planBox(cur, date, l) : ''}
     ${cur.classId ? moreBox(date, cur.id, l?.id, date >= today()) : ''}
+    ${moreOptions(`
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, cur.id, { edit: date >= today(), open: true })}` : ''}
     ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
-    <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">${cur.joined ? 'Split back into the usual periods' : `Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}`}</button>
-      <button class="btn full" data-act="closeSheet">Close</button></div>`);
+    <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">${cur.joined ? 'Split back into the usual periods' : `Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}`}</button></div>`, !cur.classId)}
+    <div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
 }
 
 // ---------------- adding a class or event for one day ----------------
@@ -1427,6 +1446,11 @@ const A = {
   tab: d => { ui.tab = d.tab; ui.weekSheet = false; if (d.tab === 'today') ui.date = weekdayOf(today()); render(); window.scrollTo(0, 0); },
   day: d => { const n = Number(d.n); ui.date = weekdayOf(E.addDays(ui.date, n), n < 0 ? -1 : 1); render(); },
   goToday: () => { ui.date = weekdayOf(today()); render(); },
+  notesToggle: (d, el, ev) => {
+    if (ev?.target?.closest?.('a')) return; // a link in the notes opens; the tap doesn't fold
+    ui.notesOpen.has(d.key) ? ui.notesOpen.delete(d.key) : ui.notesOpen.add(d.key);
+    el.classList.toggle('open', ui.notesOpen.has(d.key));
+  },
   toggle: d => { ui.open.has(d.key) ? ui.open.delete(d.key) : ui.open.add(d.key); renderSupply.snap ? renderSupply(renderSupply.snap) : render(); },
   expandAll: () => { const closed = ui.open.has('closed'); ui.open.clear(); if (!closed) ui.open.add('closed'); renderSupply(renderSupply.snap); },
   supplyCopyText: async () => { if (await copyText(D.supplyText(renderSupply.snap))) toast('Copied. Paste it anywhere.'); else toast('Could not copy on this device. Use Print instead.'); },
@@ -1452,8 +1476,6 @@ const A = {
     closeSheet();
     save(`${E.fmtDate(d.date)}: ${E.className(st, a.classId)} is now at ${start(b)} and ${E.className(st, b.classId)} at ${start(a)}.`);
   },
-  moreEdit: d => { ui.moreEdit = `${d.date}|${d.block}`; refreshMore(d, true); },
-  moreCancel: d => { ui.moreEdit = null; refreshMore(d); },
   remOpen: d => { ui.remOpen = `${d.date}|${d.block}`; render(); refreshRems(d.date, d.block, true); },
   remTick: d => { const r = E.toggleReminder(st, d.date, d.block, d.id); save(); refreshRems(d.date, d.block); if (r?.done) toast('Ticked off ✓'); },
   remDel: d => { E.removeReminder(st, d.date, d.block, d.id); save('Reminder deleted'); refreshRems(d.date, d.block); },
@@ -1766,12 +1788,6 @@ document.addEventListener('click', e => {
   if (el.tagName === 'A') e.preventDefault();
   const fn = A[el.dataset.act];
   if (fn) fn({ ...el.dataset }, el, e);
-});
-document.addEventListener('submit', e => {
-  const f = e.target.closest('form[data-form="moreSave"]'); if (!f) return;
-  e.preventDefault();
-  const d = { ...f.dataset }, t = E.setMore(st, d.date, d.block, d.lesson, $('#moreIn').value);
-  ui.moreEdit = null; save(t ? 'Saved' : 'Notes removed'); refreshMore(d);
 });
 document.addEventListener('submit', e => {
   const dx = e.target.closest('form[data-form="dayExtras"]');
