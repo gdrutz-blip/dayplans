@@ -189,6 +189,25 @@ export function setDayPlan(st, date, blockId, text) {
   else if (st.dayPlans[date]) { delete st.dayPlans[date][blockId]; if (!Object.keys(st.dayPlans[date]).length) delete st.dayPlans[date]; }
   return t;
 }
+// Bump a typed plan to the class's next period. A typed plan already there moves one period on too, and so
+// on until a period without one. Notes typed for those days move with their plans. Returns where it landed.
+export function bumpDayPlan(st, date, blockId) {
+  const cur = blocksFor(st, date).find(b => b.id === blockId); if (!cur?.classId) return null;
+  const take = (d, id) => { const v = { plan: dayPlanFor(st, d, id), more: st.dayMore?.[d]?.[id] || '' }; setDayPlan(st, d, id, ''); setMore(st, d, id, null, ''); return v; };
+  let carry = take(date, blockId), landed = null;
+  if (!carry.plan) return null;
+  let d = date, list = blocksFor(st, d).filter(b => b.classId === cur.classId), i = list.findIndex(b => b.id === blockId) + 1;
+  for (let n = 0; n < 400; n++) {
+    if (i >= list.length) { d = nextClassDate(st, cur.classId, d, 200); if (!d) return landed; list = blocksFor(st, d).filter(b => b.classId === cur.classId); i = 0; }
+    const b = list[i++];
+    const here = take(d, b.id);
+    setDayPlan(st, d, b.id, carry.plan); if (carry.more) setMore(st, d, b.id, null, carry.more);
+    landed ||= d;
+    if (!here.plan) return landed;
+    carry = here;
+  }
+  return landed;
+}
 // More notes and links, shown only when you tap in (and in the supply plan). On a lesson they belong
 // to the lesson (l.more), so they move with it. On a typed or free period they belong to that day.
 export function moreFor(st, date, blockId, lessonId) {
