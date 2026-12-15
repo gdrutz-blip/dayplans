@@ -407,7 +407,9 @@ function blockCard(e, date, interactive, past) {
 // ---------------- Ahead ----------------
 // The days the Week tab shows: 5 school days from ui.weekFrom (today unless moved with the arrows).
 // Or, in Mon–Fri mode, Monday to Friday of the week (next week on a weekend), school or not.
-ui.weekMode = 'monfri'; // every time the app opens; the chips switch it for this visit
+// Every time the app opens: Mon–Fri on a laptop (wide screen, one column a day), the next 5 school days from
+// today on a phone. The chips switch it for this visit.
+ui.weekMode = matchMedia('(min-width: 900px)').matches ? 'monfri' : 'next5';
 function monday(d) { const wd = E.weekday(d); return E.addDays(d, wd === 0 ? 1 : wd === 6 ? 2 : 1 - wd); }
 function weekDays() {
   const from = ui.weekFrom || today();
