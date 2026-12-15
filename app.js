@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=33';
-import * as S from './sync.js?v=33';
-import { fetchSheet } from './sheets.js?v=33';
-import * as T from './timetable.js?v=33';
-import * as D from './daysheet.js?v=33';
-import * as G from './guides.js?v=33';
-import * as H from './hub.js?v=33';
+import * as E from './engine.js?v=34';
+import * as S from './sync.js?v=34';
+import { fetchSheet } from './sheets.js?v=34';
+import * as T from './timetable.js?v=34';
+import * as D from './daysheet.js?v=34';
+import * as G from './guides.js?v=34';
+import * as H from './hub.js?v=34';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -1057,9 +1057,16 @@ function moveBox(cur, date, lessonId) {
 // Bump: the class doesn't get to it today, so this lesson and every later one move to the class's next period.
 // Cancel: the lesson is dropped for good, and the class's next lesson takes this period.
 function bumpBox(cur, date, l) {
-  if (!cur.classId || !l || date < today() || E.dayPlanFor(st, date, cur.id)) return '';
+  if (!cur.classId || date < today()) return '';
   const name = E.className(st, cur.classId);
   const next = E.nextClassDate(st, cur.classId, date);
+  const typed = E.dayPlanFor(st, date, cur.id);
+  if (typed) return `<div class="section-title">This plan</div>
+    <div class="actions">
+    ${next ? `<button class="btn primary full" data-act="bumpTyped" data-block="${cur.id}" data-date="${date}">⏭ Bump to next class (${esc(E.fmtDate(next))})</button>` : ''}
+    <button class="btn danger full" data-act="cancelTyped" data-block="${cur.id}" data-date="${date}">✕ Cancel this plan</button></div>
+    <p class="small muted">${next ? `Bump: “${esc(typed)}” moves to the next ${esc(name)} class, and what comes after it moves one class later. ` : ''}Cancel: “${esc(typed)}” is removed and the next ${esc(name)} lesson is taught here.</p>`;
+  if (!l) return '';
   // What this period would teach instead, worked out on a copy.
   const sim = structuredClone(st); E.cancelLesson(sim, date, cur.id, l.id);
   const after = (E.plan(sim, today()).days[date] || []).find(e => e.block.id === cur.id)?.lessonId;
@@ -1068,6 +1075,17 @@ function bumpBox(cur, date, l) {
     ${next ? `<button class="btn primary full" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${l.id}" data-to="${next}">⏭ Bump to next class (${esc(E.fmtDate(next))})</button>` : ''}
     <button class="btn danger full" data-act="cancelLesson" data-block="${cur.id}" data-date="${date}" data-lesson="${l.id}">✕ Cancel this lesson</button></div>
     <p class="small muted">${next ? `Bump: “${esc(l.title)}” and the ${esc(name)} lessons after it each move one class later. ` : ''}Cancel: “${esc(l.title)}” is dropped${after ? ` and “${esc(st.lessons[after].title)}” is taught here instead` : ''}. Bring it back any time from Unit plans.</p>`;
+}
+function bumpTyped(date, blockId) {
+  const t = E.dayPlanFor(st, date, blockId); if (!t) return;
+  const to = E.bumpDayPlan(st, date, blockId);
+  freePeriod(st, date, blockId);
+  closeSheet(); save(`“${t}” is now ${to ? E.fmtDate(to) : 'not placed'}`);
+}
+function cancelTyped(date, blockId) {
+  const t = E.dayPlanFor(st, date, blockId); if (!t) return;
+  E.setDayPlan(st, date, blockId, ''); E.setMore(st, date, blockId, null, '');
+  closeSheet(); save(`Cancelled “${t}”`);
 }
 function cancelLesson(date, blockId, lessonId) {
   const l = st.lessons[lessonId]; if (!l) return;
@@ -1531,6 +1549,8 @@ const A = {
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
   moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
   cancelLesson: d => cancelLesson(d.date, d.block, d.lesson),
+  bumpTyped: d => bumpTyped(d.date, d.block),
+  cancelTyped: d => cancelTyped(d.date, d.block),
   checkUpdate: () => checkUpdate(),
   oneOffDel: d => {
     const j = (st.extraBlocks[d.date] || []).find(x => x.id === d.block)?.joined;
