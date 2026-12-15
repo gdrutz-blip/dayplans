@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=31';
-import * as S from './sync.js?v=31';
-import { fetchSheet } from './sheets.js?v=31';
-import * as T from './timetable.js?v=31';
-import * as D from './daysheet.js?v=31';
-import * as G from './guides.js?v=31';
-import * as H from './hub.js?v=31';
+import * as E from './engine.js?v=32';
+import * as S from './sync.js?v=32';
+import { fetchSheet } from './sheets.js?v=32';
+import * as T from './timetable.js?v=32';
+import * as D from './daysheet.js?v=32';
+import * as G from './guides.js?v=32';
+import * as H from './hub.js?v=32';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -556,7 +556,7 @@ function viewPlans() {
     html += `<div class="item unit-head" data-act="unitMenu" data-seg="${si}"><span class="grow">${esc(niceName(u?.title) || 'Lessons')}</span><span class="when">${seg.ids.length} lessons ⋯</span></div>`;
     for (const id of visible) {
       const l = st.lessons[id]; const n = c.order.indexOf(id) + 1;
-      const when = l.done ? (l.done > EARLIER ? '✓ ' + E.fmtDate(l.done) : '✓') : (pl.when[id] ? E.fmtDate(pl.when[id]) : '');
+      const when = l.cancelled ? '✕ cancelled' : l.done ? (l.done > EARLIER ? '✓ ' + E.fmtDate(l.done) : '✓') : (pl.when[id] ? E.fmtDate(pl.when[id]) : '');
       html += `<div class="item ${l.done ? 'done' : ''}" data-act="editLesson" data-id="${id}">
         <span class="num">${n}</span>
         <div class="grow"><div><b>${esc(l.title)}</b>${l.extra ? '<span class="extra-tag">extra</span>' : ''}${holdTag(l)}${l.links?.length ? ` <span class="small muted">📎${l.links.length}</span>` : ''}</div>
@@ -754,7 +754,7 @@ function renderLessonSheet() {
       <button class="btn" data-act="lInsert" data-where="0">+ Insert before</button><button class="btn" data-act="lInsert" data-where="1">+ Insert after</button>
       ${fromSheet ? '' : `<div class="row full"><input class="input" id="lPos" type="number" min="1" max="${c.order.length}" placeholder="#" style="width:80px">
         <button class="btn grow" data-act="lMoveTo">Move to #</button><button class="btn grow" data-act="lSwap">Swap with #</button></div>`}
-      <button class="btn" data-act="lDone">${data.done ? 'Mark not done' : 'Mark done'}</button>
+      <button class="btn" data-act="lDone">${data.cancelled ? 'Bring back (uncancel)' : data.done ? 'Mark not done' : 'Mark done'}</button>
       <button class="btn" data-act="lStartHere">Start here</button>
       ${others.length ? `<select class="input full" data-chg="lCopy"><option value="">Copy to another class (as its next lesson)…</option>${others.map(o => `<option value="${o.id}">${esc(o.subject)} ${esc(o.section)}</option>`).join('')}</select>` : ''}
       ${fromSheet ? '' : '<button class="btn danger full" data-act="lDelete">Delete lesson</button>'}</div>
@@ -905,6 +905,7 @@ function blockMenu(blockId, date, lessonId) {
     ${cur.classId && date >= today() ? planBox(cur, date, l) : l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
     ${cur.classId ? moreBox(date, blockId, l?.id, date >= today()) : ''}
     ${moreOptions(`
+    ${bumpBox(cur, date, l)}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}` : ''}
     ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
     ${cur.classId && date >= today() ? swapBox(cur, date) : ''}
@@ -1018,12 +1019,34 @@ function moveBox(cur, date, lessonId) {
   const later = E.nextSchoolDays(st, date, 6).filter(d => !next || d <= next);
   const earlier = []; for (let d = E.addDays(date, -1); d >= today() && earlier.length < 5; d = E.addDays(d, -1)) if (E.blocksFor(st, d).length) earlier.unshift(d);
   const btn = (d, lab) => `<button class="btn sm" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${lessonId || ''}" data-to="${d}">${esc(lab || E.fmtDate(d))}</button>`;
-  return `<div class="section-title">Move this lesson</div>
-    ${next ? `<button class="btn primary w100" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${lessonId || ''}" data-to="${next}">Move to the next ${esc(name)} class, ${esc(E.fmtDate(next))}</button>` : ''}
-    ${later.length > 1 || earlier.length ? `<p class="small muted">Or pick a day. A day with no ${esc(name)} class gets one added.</p>
-      <div class="daypick">${earlier.map(d => btn(d)).join('')}${later.filter(d => d !== next).map(d => btn(d, `${E.fmtDate(d)} (+ add)`)).join('')}</div>` : ''}
+  if (!(later.length > 1 || earlier.length)) return '';
+  return `<div class="section-title">Move this lesson to another day</div>
+    <p class="small muted">A day with no ${esc(name)} class gets one added.</p>
+    <div class="daypick">${earlier.map(d => btn(d)).join('')}${later.filter(d => d !== next).map(d => btn(d, `${E.fmtDate(d)} (+ add)`)).join('')}</div>
     <p class="small muted">Later ${esc(name)} lessons move along with it. To push it further, move it again from its new day.</p>`;
 }
+// ---------------- bump or cancel a planned lesson ----------------
+// Bump: the class doesn't get to it today, so this lesson and every later one move to the class's next period.
+// Cancel: the lesson is dropped for good, and the class's next lesson takes this period.
+function bumpBox(cur, date, l) {
+  if (!cur.classId || !l || date < today() || E.dayPlanFor(st, date, cur.id)) return '';
+  const name = E.className(st, cur.classId);
+  const next = E.nextClassDate(st, cur.classId, date);
+  // What this period would teach instead, worked out on a copy.
+  const sim = structuredClone(st); E.cancelLesson(sim, date, cur.id, l.id);
+  const after = (E.plan(sim, today()).days[date] || []).find(e => e.block.id === cur.id)?.lessonId;
+  return `<div class="section-title">This lesson</div>
+    <div class="actions">
+    ${next ? `<button class="btn primary full" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${l.id}" data-to="${next}">⏭ Bump to next class (${esc(E.fmtDate(next))})</button>` : ''}
+    <button class="btn danger full" data-act="cancelLesson" data-block="${cur.id}" data-date="${date}" data-lesson="${l.id}">✕ Cancel this lesson</button></div>
+    <p class="small muted">${next ? `Bump: “${esc(l.title)}” and the ${esc(name)} lessons after it each move one class later. ` : ''}Cancel: “${esc(l.title)}” is dropped${after ? ` and “${esc(st.lessons[after].title)}” is taught here instead` : ''}. Bring it back any time from Unit plans.</p>`;
+}
+function cancelLesson(date, blockId, lessonId) {
+  const l = st.lessons[lessonId]; if (!l) return;
+  E.cancelLesson(st, date, blockId, lessonId);
+  closeSheet(); save(`Cancelled “${l.title}”`);
+}
+
 // Free a class period for one day: a timetable block becomes "<class> moved", a one-day block is removed.
 function freePeriod(S, date, blockId) {
   const cur = E.blocksFor(S, date).find(b => b.id === blockId); if (!cur) return;
@@ -1060,6 +1083,7 @@ function oneOffSheet(cur, date, lessonId) {
     ${cur.classId && date >= today() ? planBox(cur, date, l) : ''}
     ${cur.classId ? moreBox(date, cur.id, l?.id, date >= today()) : ''}
     ${moreOptions(`
+    ${bumpBox(cur, date, l)}
     ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, cur.id, { edit: date >= today(), open: true })}` : ''}
     ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
     ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
@@ -1478,6 +1502,7 @@ const A = {
   mark: d => { const r = E.mark(st, ui.date, d.block, d.lesson, d.r); save(r === 'done' ? 'Done ✓' : r === 'notdone' ? 'Will repeat next class' : 'Cleared'); },
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
   moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
+  cancelLesson: d => cancelLesson(d.date, d.block, d.lesson),
   oneOffDel: d => {
     const j = (st.extraBlocks[d.date] || []).find(x => x.id === d.block)?.joined;
     E.removeOneOff(st, d.date, d.block); closeSheet(); save(j ? 'Split back into the usual periods.' : 'Removed. The usual timetable is back for that day.');
@@ -1618,7 +1643,11 @@ const A = {
     E.swapLessons(st, c.id, l.id, other); closeSheet(); save(`Swapped with “${st.lessons[other].title}”`);
   },
   lInsert: d => { const l = st.lessons[draft.id]; const c = E.getClass(st, l.classId); lessonSheet(null, { classId: c.id, index: c.order.indexOf(l.id) + Number(d.where), extra: true }); },
-  lDone: () => { const l = st.lessons[draft.id]; l.done = l.done ? null : today(); closeSheet(); save(); },
+  lDone: () => {
+    const l = st.lessons[draft.id], back = l.cancelled;
+    if (l.done) E.restoreLesson(st, l.id); else l.done = today();
+    closeSheet(); save(back ? `“${l.title}” is back in the plan` : undefined);
+  },
   lStartHere: () => {
     const l = st.lessons[draft.id]; const c = E.getClass(st, l.classId); const i = c.order.indexOf(l.id);
     c.order.forEach((id, j) => { if (j < i && !st.lessons[id].done) st.lessons[id].done = EARLIER; if (j >= i && st.lessons[id].done === EARLIER) st.lessons[id].done = null; });
