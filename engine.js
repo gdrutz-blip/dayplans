@@ -540,8 +540,24 @@ export function mark(st, date, blockId, lessonId, result) {
     return null;
   }
   log[blockId] = { l: lessonId, r: result };
-  if (st.lessons[lessonId]) st.lessons[lessonId].done = result === 'done' ? date : null;
+  if (st.lessons[lessonId]) { st.lessons[lessonId].done = result === 'done' ? date : null; delete st.lessons[lessonId].cancelled; }
   return result;
+}
+
+// ---------- cancelling a lesson ----------
+// A cancelled lesson is never taught: it leaves the class's queue like a done one (kept through Sheet
+// refreshes, hidden with the done lessons in Plans) and the next lesson takes its period.
+// It is stored as done on the day it was cancelled, with cancelled: true.
+export function cancelLesson(st, date, blockId, lessonId) {
+  const l = st.lessons[lessonId]; if (!l) return;
+  const e = st.log[date]?.[blockId];
+  if (e && e.l === lessonId) mark(st, date, blockId, lessonId, null);
+  l.done = date; l.cancelled = true;
+}
+// Put a cancelled lesson back in the queue, in its old place.
+export function restoreLesson(st, lessonId) {
+  const l = st.lessons[lessonId]; if (!l) return;
+  l.done = null; delete l.cancelled;
 }
 
 // ---------- import parsing ----------
