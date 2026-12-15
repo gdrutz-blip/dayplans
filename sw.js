@@ -1,7 +1,7 @@
 // Day Plans service worker: keeps the app itself on the phone so this week's and today's plans open
 // with weak or no Wi-Fi. Your plans already live in this browser's storage; this only caches the app's files.
 // Never caches Google sign-in, Sheets, Drive or Firebase data calls: those always go to the network.
-const V = '?v=32';
+const V = '?v=33';
 const CACHE = 'dayplans' + V;
 const SHELL = ['./', './index.html', './config.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-180.png',
   'styles.css', 'app.js', 'engine.js', 'sync.js', 'hub.js', 'google.js', 'daysheet.js', 'guides.js', 'sheets.js', 'timetable.js']
@@ -31,7 +31,8 @@ self.addEventListener('fetch', e => {
   if (url.origin === location.origin) {
     if (req.mode === 'navigate') {
       // The page: fresh when the network answers quickly, the saved copy otherwise.
-      e.respondWith(fromNet(req, 3500).catch(async () => (await caches.match('./index.html')) || (await caches.match('./')) || fromNet(req)));
+      // no-store: skip the browser's own 10-minute copy of the page, so an update shows on the next open.
+      e.respondWith(fromNet(new Request(req.url, { cache: 'no-store', credentials: 'same-origin' }), 3500).catch(async () => (await caches.match('./index.html')) || (await caches.match('./')) || fromNet(req)));
       return;
     }
     if (url.search.includes('v=')) {

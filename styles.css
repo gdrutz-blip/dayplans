@@ -349,3 +349,6 @@ body.wide .plan-switch { margin-left: auto; margin-right: auto; }
 /* Week view: a period's Notes, clipped to 3 lines with …; a tap opens the period */
 .wnotes { font-size: 12px; line-height: 1.3; color: #344054; margin-top: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; cursor: pointer; }
 .wnotes a { font-weight: 600; }
+/* A whole period card opens its menu when tapped. */
+.card.tap { cursor: pointer; }
+dialog#sheet:focus { outline: none; }

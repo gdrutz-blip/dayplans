@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=32';
-import * as S from './sync.js?v=32';
-import { fetchSheet } from './sheets.js?v=32';
-import * as T from './timetable.js?v=32';
-import * as D from './daysheet.js?v=32';
-import * as G from './guides.js?v=32';
-import * as H from './hub.js?v=32';
+import * as E from './engine.js?v=33';
+import * as S from './sync.js?v=33';
+import { fetchSheet } from './sheets.js?v=33';
+import * as T from './timetable.js?v=33';
+import * as D from './daysheet.js?v=33';
+import * as G from './guides.js?v=33';
+import * as H from './hub.js?v=33';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -111,7 +111,7 @@ function dayExtrasSheet(date) {
     ${box('after', 'After school', 'Staff meeting 3:45')}
     <p class="small muted">Leave the Every boxes unticked for this day only. Clear a box to remove it.</p>
     <div class="actions"><button type="button" class="btn" data-act="closeSheet">Cancel</button><button class="btn primary">Save</button></div></form>`);
-  $('#dx_note')?.focus();
+  if (typeReady()) $('#dx_note')?.focus();
 }
 function saveDayExtras(f) {
   const v = k => $('#dx_' + k)?.value || '', c = k => !!$('#dx_' + k)?.checked;
@@ -332,19 +332,19 @@ function slotCard(e, date, past) {
     : `<button class="btn ghost sm" data-act="slotSheet" data-block="${b.id}" data-date="${date}">${weekly || daily ? '✎ Notes' : '+ Note'}</button>`;
   if (b.dutyOff) {
     const open = edit ? `data-act="slotSheet" data-block="${b.id}" data-date="${date}"` : '';
-    return `<div class="card block duty-card is-off"><div class="row"><span class="time">${esc(b.time)}</span>${dutyChip}<span class="small muted">${esc(name)}</span><span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
+    return `<div class="card block duty-card is-off${edit ? ' tap' : ''}" ${open}><div class="row"><span class="time">${esc(b.time)}</span>${dutyChip}<span class="small muted">${esc(name)}</span><span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
     <div class="lesson-title" ${open}>${dutyOffLine(b)}</div></div>`;
   }
   if (b.duty) { // a duty here every week (yard duty at recess): shows like a period, so it isn't missed
     const open = edit ? `data-act="slotSheet" data-block="${b.id}" data-date="${date}"` : '';
-    return `<div class="card block duty-card">
+    return `<div class="card block duty-card${edit ? ' tap' : ''}" ${open}>
     <div class="row"><span class="time">${esc(b.time)}</span>${dutyChip}<span class="small muted">${esc(name)}</span><span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
     <div class="lesson-title" ${open}>${esc(b.duty)}${b.dutyOneDay ? ' <span class="small muted">(this day only)</span>' : ''}</div>
     ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}${daily ? `<div class="note">${esc(daily)}</div>` : ''}</div>`;
   }
   if (titled(kind)) {
     const title = kindTitle(kind, name), open = edit ? `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" data-block="${b.id}" data-date="${date}"` : '';
-    return `<div class="card block ${kind}-card">
+    return `<div class="card block ${kind}-card${edit ? ' tap' : ''}" ${open}>
     <div class="row"><span class="time">${esc(b.time)}</span>${kindChip(kind)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
     ${title ? `<div class="lesson-title" ${open}>${esc(title)}</div>` : edit ? `<button class="btn plan-type w100" ${open}>✎ ${kind === 'prep' ? 'Add a note (a meeting, marking)' : 'What is it? Name it (like Class Celebration)'}</button>` : ''}
     ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}
@@ -388,7 +388,8 @@ function blockCard(e, date, interactive, past) {
   const l = st.lessons[e.lessonId];
   const stateCls = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const key = `${date}:${b.id}`;
-  return `<div class="card block ${stateCls}">
+  const tap = !past ? ` tap" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}` : '';
+  return `<div class="card block ${stateCls}${tap}">
     <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? `<span class="small muted">${b.joined ? 'joined, this day only' : 'this day only'}</span>` : ''}<span class="grow"></span>
       ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
     ${e.typed ? `<div class="lesson-title" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">${esc(e.typed)}</div><div class="small muted">Typed for this day${!past ? ' · tap to change' : ''}</div>`
@@ -406,7 +407,9 @@ function blockCard(e, date, interactive, past) {
 // ---------------- Ahead ----------------
 // The days the Week tab shows: 5 school days from ui.weekFrom (today unless moved with the arrows).
 // Or, in Mon–Fri mode, Monday to Friday of the week (next week on a weekend), school or not.
-ui.weekMode = 'monfri'; // every time the app opens; the chips switch it for this visit
+// Every time the app opens: Mon–Fri on a laptop (wide screen, one column a day), the next 5 school days from
+// today on a phone. The chips switch it for this visit.
+ui.weekMode = matchMedia('(min-width: 900px)').matches ? 'monfri' : 'next5';
 function monday(d) { const wd = E.weekday(d); return E.addDays(d, wd === 0 ? 1 : wd === 6 ? 2 : 1 - wd); }
 function weekDays() {
   const from = ui.weekFrom || today();
@@ -645,7 +648,11 @@ function viewSetup() {
   return html;
 }
 const isApp = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
-function appCard() {
+// The app's version: the ?v= number every file is loaded with (bumped with each update).
+const APP_VERSION = new URL(import.meta.url).searchParams.get('v') || '?';
+const versionLine = () => `<div class="row" style="margin-top:10px"><span class="small muted grow">App version ${esc(APP_VERSION)}</span><button class="btn sm" data-act="checkUpdate">Check for update</button></div>`;
+function appCard() { return appCardText() + versionLine(); }
+function appCardText() {
   if (isApp()) return `<p style="margin:0">✓ You’re using the app from your home screen. This week, today and your unit plans open even with weak or no Wi-Fi; changes sync when you’re back online.</p>`;
   return `<p style="margin-top:0">Put Day Plans on your home screen so it opens like an app and still shows this week and today with weak or no Wi-Fi.</p>
     <ul class="small" style="padding-left:18px;margin:0">
@@ -709,10 +716,31 @@ async function syncSheet({ quiet = false } = {}) {
   } finally { sheetBusy = false; }
 }
 
+// ---------------- app updates ----------------
+let swReg = null, reloadPending = false;
+function reloadWhenFree() {
+  const busy = sheet().open || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+  if (!busy) return location.reload();
+  if (!reloadPending) { reloadPending = true; sheet().addEventListener('close', () => setTimeout(reloadWhenFree, 300)); toast('A new version of the app is ready. It loads when you close this.'); }
+}
+async function checkUpdate() {
+  if (!swReg) return location.reload();
+  toast('Checking…');
+  try { await swReg.update(); } catch (e) { return toast('Couldn’t check. Are you online?'); }
+  const sw = swReg.installing || swReg.waiting;
+  if (!sw) return toast(`You have the newest version (${APP_VERSION}).`);
+  toast('Getting the new version…');
+  // The new version takes over by itself; the page reloads when it does (controllerchange).
+  setTimeout(() => location.reload(), 4000);
+}
+
 // ---------------- sheets ----------------
 const sheet = () => $('#sheet');
+// A mouse or trackpad (a computer): boxes are ready to type in. A touch screen: no keyboard until you tap a box.
+const typeReady = () => matchMedia('(pointer: fine)').matches;
 function openSheet(html) {
   $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal();
+  if (!typeReady()) { sheet().focus(); return; } // showModal focuses the first box; move it off so no keyboard
   const pt = $('#sheetBody [data-first]') || $('#ptIn') || $('#snName'); if (pt) { pt.focus(); pt.select(); } // ready to type over
 }
 function closeSheet() { if (sheet().open) sheet().close(); }
@@ -1503,6 +1531,7 @@ const A = {
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
   moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
   cancelLesson: d => cancelLesson(d.date, d.block, d.lesson),
+  checkUpdate: () => checkUpdate(),
   oneOffDel: d => {
     const j = (st.extraBlocks[d.date] || []).find(x => x.id === d.block)?.joined;
     E.removeOneOff(st, d.date, d.block); closeSheet(); save(j ? 'Split back into the usual periods.' : 'Removed. The usual timetable is back for that day.');
@@ -1811,6 +1840,9 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.tagName === 'A' && !el.dataset.act) return;
   if (e.target.closest('.wnotes a')) return; // a link in Week notes opens the link, not the sheet
+  // A whole card opens its menu, but a link, box or button inside it does its own thing.
+  const ctl = e.target.closest('a, button, input, textarea, select, label, summary, form, .details');
+  if (ctl && ctl !== el && el.contains(ctl)) return;
   if (el.tagName === 'A') e.preventDefault();
   const fn = A[el.dataset.act];
   if (fn) fn({ ...el.dataset }, el, e);
@@ -1929,7 +1961,14 @@ async function start() {
   }
   if (st.sheet.url) syncSheet({ quiet: true });
   // Phone app: keep the app's own files on the device so plans open with weak or no Wi-Fi.
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
+  // It looks for a newer version each time the app is opened or comes back to the front.
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const hadOld = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; }).catch(e => console.warn(e));
+    // A new version took over: load it now, or as soon as nothing is open or being typed.
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOld) reloadWhenFree(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') swReg?.update().catch(() => {}); });
+  }
   window.addEventListener('online', () => renderHeader()); window.addEventListener('offline', () => renderHeader());
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && st.sheet.url && Date.now() - st.sheet.lastSync > 120000) syncSheet({ quiet: true });
