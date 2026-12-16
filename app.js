@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=37';
-import * as S from './sync.js?v=37';
-import { fetchSheet } from './sheets.js?v=37';
-import * as T from './timetable.js?v=37';
-import * as D from './daysheet.js?v=37';
-import * as G from './guides.js?v=37';
-import * as H from './hub.js?v=37';
+import * as E from './engine.js?v=38';
+import * as S from './sync.js?v=38';
+import { fetchSheet } from './sheets.js?v=38';
+import * as T from './timetable.js?v=38';
+import * as D from './daysheet.js?v=38';
+import * as G from './guides.js?v=38';
+import * as H from './hub.js?v=38';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -136,10 +136,13 @@ const niceName = t => String(t || '').replace(/_+/g, ' ').trim();
 const unitTitle = l => niceName(l?.unitId && st.units[l.unitId]?.title);
 const linksHtml = links => links?.length ? `<div class="links">${links.map(k => `<a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label || E.linkLabel(k.url))}</a>`).join('')}</div>` : '';
 // Notes text with its web addresses as tappable links (named Slides, Doc, … where we can tell).
-const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+/g, m => {
+// Catches full links (https://…), www.… and bare addresses like yahoo.ca or bit.ly/abc.
+const WEB_RE = /(?<![@\w.\/-])(?:https?:\/\/[^\s<]+|www\.[^\s<]+|(?:[a-z0-9-]+\.)+(?:com|ca|org|net|edu|gov|io|ly|co|me|app|ai|tv|info|us|uk|link|page|site|dev)\b(?:\/[^\s<]*)?)/gi;
+const linkify = t => esc(t).replace(WEB_RE, m => {
   const trail = (m.match(/[.,;:!?)]+$/) || [''])[0], u = m.slice(0, m.length - trail.length);
-  const raw = u.replace(/&amp;/g, '&'), name = E.linkLabel(raw);
-  return `<a href="${u}" target="_blank" rel="noopener">🔗 ${esc(name && name !== raw ? name : raw)}</a>${trail}`;
+  const href = /^https?:\/\//i.test(u) ? u : 'https://' + u;
+  const raw = href.replace(/&amp;/g, '&'), name = E.linkLabel(raw);
+  return `<a href="${href}" target="_blank" rel="noopener">🔗 ${esc(name && name !== raw ? name : u.replace(/&amp;/g, '&'))}</a>${trail}`;
 }).replace(/\n/g, '<br>');
 const shortDate = d => d && d > EARLIER ? E.fmtDate(d) : '';
 const waitText = id => { const l = st.lessons[id]; if (!l) return ''; const u = unitTitle(l);
@@ -1016,7 +1019,7 @@ function swapBox(cur, date) {
 // ---------------- Notes: typed straight into the sheet, saved as you go ----------------
 // On a lesson they belong to the lesson (they move with it); on a typed or free period, to that day.
 // They show on the Week view and in supply plans, never on the printed week.
-const urlsIn = t => [...new Set(String(t || '').match(/https?:\/\/[^\s<]+/g) || [])].map(u => u.replace(/[.,;:!?)]+$/, ''));
+const urlsIn = t => [...new Set(String(t || '').match(WEB_RE) || [])].map(u => u.replace(/[.,;:!?)]+$/, ''));
 const notesLinks = t => urlsIn(t).map(u => linkify(u)).join('');
 function moreBox(date, blockId, lessonId, edit) {
   const text = E.moreFor(st, date, blockId, lessonId);
