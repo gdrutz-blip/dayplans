@@ -352,3 +352,7 @@ body.wide .plan-switch { margin-left: auto; margin-right: auto; }
 /* A whole period card opens its menu when tapped. */
 .card.tap { cursor: pointer; }
 dialog#sheet:focus { outline: none; }
+.wnote-s { -webkit-line-clamp: 2; color: #475467; }
+.wlinks a { display: inline-block; margin-right: 8px; }
+.more-note { margin-top: 4px; }
+.note a { font-weight: 600; overflow-wrap: anywhere; }
