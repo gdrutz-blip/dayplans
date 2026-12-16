@@ -7,9 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=34';
-import * as E from './engine.js?v=34';
-import * as G from './google.js?v=34';
+import * as S from './sync.js?v=35';
+import * as E from './engine.js?v=35';
+import * as G from './google.js?v=35';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
@@ -267,6 +267,17 @@ const nameOf = id => h.entries[id]?.name || '(removed student)';
 const marksFor = (subject, cls) => all('mark').filter(m => m.subject === subject && (!cls || (m.classes || []).includes(cls)))
   .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.made || 0) - (a.made || 0));
 const pct = (score, out) => (score === '' || score == null || !out ? '' : Math.round(Number(score) / Number(out) * 1000) / 10);
+// A score can have a second, modified total (e.g. out of 20 instead of 43). Each student's cell says which version they wrote.
+const altOn = m => !!(m?.how?.score?.alt);
+const isMod = (m, c) => altOn(m) && !!c?.mod;
+const altLabel = m => m?.how?.score?.altLabel || 'Modified';
+const outFor = (m, c) => (isMod(m, c) ? m.how.score.alt : m.how.score.out);
+// "37/43 (86%)", "12/20 (60%) Modified", or "86%"
+function scoreText(m, c, v, withPct = true) {
+  const out = outFor(m, c);
+  if (out == 100 && !isMod(m, c)) return `${v}%`;
+  return `${v}/${out}${withPct ? ` (${pct(v, out)}%)` : ''}${isMod(m, c) ? ` ${altLabel(m)}` : ''}`;
+}
 const hasHow = how => how && (how.score || how.level || how.rubric?.length || how.check?.length || how.comment);
 function cellFilled(m, c) {
   if (!c) return false;
@@ -280,7 +291,7 @@ function summary(m, c) {
   if (c.code) return CODES[c.code];
   const how = m.how || {};
   if (how.level && c.level) return c.level;
-  if (how.score && c.score !== '' && c.score != null) return how.score.out == 100 ? `${c.score}%` : `${c.score}/${how.score.out} (${pct(c.score, how.score.out)}%)`;
+  if (how.score && c.score !== '' && c.score != null) return scoreText(m, c, c.score);
   const rub = (how.rubric || []).map(r => c.rub?.[r.id] || '–');
   if (rub.some(x => x !== '–')) return rub.join(' · ');
   const chk = how.check || [];
@@ -290,7 +301,7 @@ function summary(m, c) {
 }
 function howText(how) {
   const out = [];
-  if (how?.score) out.push(how.score.out == 100 ? 'Percent' : `Score out of ${how.score.out}`);
+  if (how?.score) out.push((how.score.out == 100 ? 'Percent' : `Score out of ${how.score.out}`) + (how.score.alt ? ` (${how.score.altLabel || 'Modified'} out of ${how.score.alt})` : ''));
   const sc = how?.scale === 'egsn' ? ', E G S N' : '';
   if (how?.rubric?.length) out.push(`Rubric (${how.rubric.length} criteria${sc})`);
   if (how?.level) out.push(how.rubric?.length ? 'Overall level' : `Level${sc ? ' (E G S N)' : ''}`);
@@ -304,7 +315,7 @@ function markCounts(m) {
   kids.forEach(s => {
     const c = m.grid?.[s.id];
     if (c?.code) n[c.code]++;
-    else if (cellFilled(m, c)) { n.marked++; if (m.how?.score && c.score !== '' && c.score != null) n.scores.push(pct(c.score, m.how.score.out)); }
+    else if (cellFilled(m, c)) { n.marked++; if (m.how?.score && c.score !== '' && c.score != null) n.scores.push(pct(c.score, outFor(m, c))); }
   });
   n.avg = n.scores.length ? Math.round(n.scores.reduce((a, b) => a + b, 0) / n.scores.length) : null;
   return n;
@@ -431,7 +442,7 @@ function markParts(m) {
   const how = m.how || {}, out = [];
   const code = c => (c?.code ? CODES[c.code] : null);
   if (how.score) out.push({ key: 'score', label: how.score.out == 100 ? '' : 'Score', scale: how.score.out == 100 ? 'Percent' : `x/${how.score.out}`,
-    val: c => code(c) ?? (c?.score === '' || c?.score == null ? '' : Number(c.score)) });
+    val: c => code(c) ?? (c?.score === '' || c?.score == null ? '' : isMod(m, c) ? `${Number(c.score)}/${how.score.alt}` : Number(c.score)) });
   (how.rubric || []).forEach(r => out.push({ key: 'r:' + r.id, label: r.name, scale: scaleName(how), val: c => code(c) ?? (c?.rub?.[r.id] || '') }));
   if (how.level) out.push({ key: 'level', label: how.rubric?.length ? 'Overall' : '', scale: scaleName(how), val: c => code(c) ?? (c?.level || '') });
   if (how.check?.length) out.push({ key: 'chk', label: 'Checklist', scale: `done of ${how.check.length}`,
@@ -531,7 +542,7 @@ function longValue(m, c) {
   if (c.code) return CODES[c.code];
   const parts = markParts(m).map(p => {
     let v = p.val(c); if (v === '' || v == null) return '';
-    if (p.key === 'score') v = m.how.score.out == 100 ? `${v}%` : `${v}/${m.how.score.out} (${pct(v, m.how.score.out)}%)`;
+    if (p.key === 'score') v = scoreText(m, c, c.score);
     return p.key === 'comment' ? `Comment: ${v}` : p.label ? `${p.label} ${v}` : String(v);
   }).filter(Boolean);
   return parts.join(' · ');
@@ -844,6 +855,7 @@ function viewMark() {
   const crit = how.rubric || [], chk = how.check || [];
   const head = ['<th class="sticky">Student</th>', '<th>Code</th>'];
   if (how.score) head.push(`<th>${how.score.out == 100 ? '%' : `Score /${esc(how.score.out)}`}</th>`);
+  if (altOn(m)) head.push(`<th title="Wrote the ${esc(altLabel(m))} version, out of ${esc(how.score.alt)}">${esc(altLabel(m))} /${esc(how.score.alt)}</th>`);
   crit.forEach(r => head.push(`<th>${esc(r.name)}</th>`));
   if (how.level) head.push(`<th>${crit.length ? 'Overall' : 'Level'}</th>`);
   chk.forEach(r => head.push(`<th>${esc(r.name)}</th>`));
@@ -853,7 +865,8 @@ function viewMark() {
     const c = m.grid?.[s.id] || {}, dis = c.code ? 'disabled' : '', a = f => `data-hchg="cell" data-s="${s.id}" data-f="${f}" ${dis}`;
     let r = `<tr class="${c.code ? 'coded code-' + c.code : ''}" data-row="${s.id}"><td class="sticky">${esc(s.name)}</td>
       <td><select class="hub-in code-sel" data-hchg="cell" data-s="${s.id}" data-f="code"><option value=""></option>${Object.entries(CODES).map(([k, t]) => `<option value="${k}" ${c.code === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td>`;
-    if (how.score) r += `<td class="nowrap"><input class="hub-in num" type="number" inputmode="decimal" step="any" min="0" value="${esc(c.score ?? '')}" ${a('score')}>${how.score.out != 100 ? `<span class="small muted pctv">${c.score !== '' && c.score != null ? pct(c.score, how.score.out) + '%' : ''}</span>` : ''}</td>`;
+    if (how.score) r += `<td class="nowrap"><input class="hub-in num" type="number" inputmode="decimal" step="any" min="0" value="${esc(c.score ?? '')}" ${a('score')}>${how.score.out != 100 || altOn(m) ? `<span class="small muted pctv">${c.score !== '' && c.score != null ? pct(c.score, outFor(m, c)) + '%' : ''}</span>` : ''}</td>`;
+    if (altOn(m)) r += `<td class="ctr"><input type="checkbox" class="hub-chk" ${c.mod ? 'checked' : ''} ${a('mod')}></td>`;
     crit.forEach(k => { r += `<td>${lvlSel(c.rub?.[k.id] || '', a('rub') + ` data-r="${k.id}"`)}</td>`; });
     if (how.level) r += `<td>${lvlSel(c.level || '', a('level'))}</td>`;
     chk.forEach(k => { r += `<td class="ctr"><input type="checkbox" class="hub-chk" ${c.chk?.[k.id] ? 'checked' : ''} ${a('chk')} data-r="${k.id}"></td>`; });
@@ -865,7 +878,7 @@ function viewMark() {
     <h3 style="margin-top:6px">${esc(m.title)}${m.tag ? ` <span class="extra-tag">${esc(m.tag)}</span>` : ''}</h3>
     <div class="small muted">${esc(m.subject)} · ${esc((m.classes || []).join(', '))} · ${esc(fmt(m.date))} · ${esc(howText(how))}${m.exp ? ` · ${esc(m.exp)}` : ''}</div>
     <div class="small" id="hubCounts">${countsLine(n)}</div></div>
-    <p class="small muted pad" style="padding-top:0;padding-bottom:6px">Blank means not marked yet. Absent and Awaiting show under Follow up. Excused is left out of the average. Everything saves as you go.</p>
+    <p class="small muted pad" style="padding-top:0;padding-bottom:6px">Blank means not marked yet. Absent and Awaiting show under Follow up. Excused is left out of the average.${altOn(m) ? ` Tick ${esc(altLabel(m))} for anyone who wrote the version out of ${esc(how.score.alt)}; their percent and the class average use that total.` : ''} Everything saves as you go.</p>
     ${groups.length ? quickBox(m) : ''}
     <div class="hub-scroll"><table class="hub-grid"><thead><tr>${head.join('')}</tr></thead>
     <tbody>${groups.map(([c, list]) => (groups.length > 1 ? `<tr class="grp"><td class="sticky">${esc(c)}</td><td colspan="${head.length - 1}"></td></tr>` : '') + list.map(row).join('')).join('')}</tbody></table></div>
@@ -907,7 +920,7 @@ function quickOrder(m, list) {
 function quickVal(m, c, f) {
   if (!c) return '';
   if (c.code) return CODES[c.code];
-  if (f.f === 'score') return c.score === '' || c.score == null ? '' : (m.how.score.out == 100 ? `${c.score}%` : `${c.score}/${m.how.score.out}`);
+  if (f.f === 'score') return c.score === '' || c.score == null ? '' : scoreText(m, c, c.score, false);
   if (f.f === 'level') return c.level || '';
   if (f.f === 'rub') return c.rub?.[f.r] || '';
   if (f.f === 'comment') return c.comment || '';
@@ -915,15 +928,20 @@ function quickVal(m, c, f) {
 }
 const CODE_WORDS = { ab: 'ABS', abs: 'ABS', absent: 'ABS', ex: 'EXC', exc: 'EXC', excused: 'EXC', aw: 'AWT', awt: 'AWT', awaiting: 'AWT' };
 // What the typed value means for this field: { code } or { val } or { err }
-function quickValue(m, f, v) {
+function quickValue(m, f, v, c) {
   const code = CODE_WORDS[v.toLowerCase()];
   if (code) return { code };
   if (!v) return { err: 'Type the mark after the name.' };
   if (f.f === 'score') {
-    const out = m.how.score.out, num = v.replace(/%$/, '').replace(new RegExp('\\s*/\\s*' + out + '$'), '');
+    // "12/20" picks the modified version, "37/43" the regular one; a bare number keeps whichever the student has.
+    const tot = v.match(/\/\s*(\d+(?:\.\d+)?)\s*$/), sc = m.how.score;
+    let mod;
+    if (tot && altOn(m)) { const t = Number(tot[1]); if (t === Number(sc.alt)) mod = true; else if (t === Number(sc.out)) mod = false; }
+    const out = mod === undefined ? outFor(m, c) : mod ? sc.alt : sc.out;
+    const num = v.replace(/%$/, '').replace(new RegExp('\\s*/\\s*' + out + '$'), '');
     if (!/^\d+(\.\d+)?$/.test(num)) return { err: `“${v}” isn’t a number.` };
     const n = Number(num);
-    return { val: n, warn: n > out ? `That’s more than ${out}.` : '' };
+    return { val: n, mod, warn: n > out ? `That’s more than ${out}.` : '' };
   }
   if (f.f === 'level' || f.f === 'rub') {
     const want = v.replace(/\s+/g, '').toUpperCase(), lv = scaleOf(m.how).find(l => l.toUpperCase() === want);
@@ -942,7 +960,7 @@ function quickBox(m) {
     <div id="hubQuickOut" class="small hub-quick-out">${quickHint(m)}</div>
     <div id="hubQuickLog" class="small muted">${quickLogHtml()}</div></div>`;
 }
-const quickHint = m => `Type a few letters of a name. Up and down arrows pick between names that match. Type abs, exc or awt for Absent, Excused or Awaiting.`;
+const quickHint = m => `Type a few letters of a name. Up and down arrows pick between names that match. Type abs, exc or awt for Absent, Excused or Awaiting.${altOn(m) ? ` Type 12/${esc(m.how.score.alt)} to mark someone as ${esc(altLabel(m))}.` : ''}`;
 const quickLogHtml = () => quick.log.slice(0, 5).map(x => `✓ ${esc(x)}`).join('<br>');
 function quickPreview() {
   const m = h.entries[h.markId], inp = $('#hubQuick'), out = $('#hubQuickOut'); if (!m || !inp || !out) return;
@@ -951,10 +969,10 @@ function quickPreview() {
   const list = quickOrder(m, quickMatches(m, q));
   if (!list.length) { out.innerHTML = `<span class="warn">No student starts with “${esc(q)}”.</span>`; return; }
   quick.sel = Math.min(Math.max(quick.sel, 0), list.length - 1);
-  const s = list[quick.sel], now = quickVal(m, m.grid?.[s.id], f), val = v ? quickValue(m, f, v) : null;
+  const s = list[quick.sel], now = quickVal(m, m.grid?.[s.id], f), val = v ? quickValue(m, f, v, m.grid?.[s.id]) : null;
   let line = `<b>${esc(s.name)}</b>${(m.classes || []).length > 1 ? ` <span class="muted">${esc(s.cls)}</span>` : ''}`;
   if (val?.err) line += ` · <span class="warn">${esc(val.err)}</span>`;
-  else if (val) line += ` → <b>${esc(val.code ? CODES[val.code] : f.f === 'score' ? (m.how.score.out == 100 ? val.val + '%' : `${val.val}/${m.how.score.out} (${pct(val.val, m.how.score.out)}%)`) : val.val)}</b>${val.warn ? ` <span class="warn">${esc(val.warn)}</span>` : ''}`;
+  else if (val) line += ` → <b>${esc(val.code ? CODES[val.code] : f.f === 'score' ? scoreText(m, val.mod === undefined ? m.grid?.[s.id] : { mod: val.mod }, val.val) : val.val)}</b>${val.warn ? ` <span class="warn">${esc(val.warn)}</span>` : ''}`;
   if (now) line += ` <span class="muted">(now ${esc(now)}${val && !val.err ? ', Enter replaces it' : ''})</span>`;
   if (list.length > 1) line += `<div class="muted">Also: ${list.filter((x, i) => i !== quick.sel).slice(0, 6).map(x => esc(x.name)).join(', ')}${list.length > 7 ? '…' : ''}</div>`;
   out.innerHTML = line;
@@ -969,6 +987,8 @@ function quickSet(m, s, f, val) {
     if (codeSel.value) { codeSel.value = ''; fire(codeSel); }
     const el = row.querySelector(`[data-hchg="cell"][data-f="${f.f}"]${f.r ? `[data-r="${f.r}"]` : ''}`); if (!el) return false;
     el.value = val.val; fire(el);
+    const modBox = val.mod === undefined ? null : row.querySelector('[data-hchg="cell"][data-f="mod"]');
+    if (modBox && modBox.checked !== val.mod) { modBox.checked = val.mod; fire(modBox); }
   }
   row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
   return true;
@@ -978,7 +998,7 @@ function quickEnter() {
   const { q, v } = quickParse(inp.value), f = quickField(m);
   const list = quickOrder(m, quickMatches(m, q));
   if (!q || !list.length) return quickPreview();
-  const s = list[Math.min(quick.sel, list.length - 1)], val = quickValue(m, f, v);
+  const s = list[Math.min(quick.sel, list.length - 1)], val = quickValue(m, f, v, m.grid?.[s.id]);
   if (val.err) return quickPreview();
   if (!quickSet(m, s, f, val)) return;
   quick.log.unshift(`${s.name}: ${quickVal(m, m.grid?.[s.id], f)}`);
@@ -1012,6 +1032,9 @@ function viewMarkSetup() {
     <label class="field">Unit (optional)<input id="mUnit" value="${esc(d.unit || '')}" placeholder="Unit 5: Proportional reasoning"></label>
     <div class="section-title" style="margin-left:0">How you marked it (pick one or more)</div>
     <label class="check"><input type="checkbox" id="hScore" ${how.score ? 'checked' : ''}> Percent, or a score out of <input id="hOut" class="input inl" type="number" min="1" step="any" value="${esc(how.score?.out ?? 100)}"></label>
+    <div class="field sub"><label class="check" style="margin:0"><input type="checkbox" id="hAlt" ${how.score?.alt ? 'checked' : ''}> Some students write a modified version out of <input id="hAltOut" class="input inl" type="number" min="1" step="any" value="${esc(how.score?.alt ?? '')}" placeholder="20"></label>
+      <label class="field" style="margin:4px 0 0">Call it<input id="hAltLabel" value="${esc(how.score?.altLabel || 'Modified')}" placeholder="Modified"></label>
+      <span class="small muted">You tick who wrote it on the marks page. Their percent uses this total.</span></div>
     <label class="field">Scale for levels and rubrics<select id="hScale"><option value="">Levels (R, 1- to 4+)</option><option value="egsn" ${how.scale === 'egsn' ? 'selected' : ''}>Learning skills (E, G, S, N)</option></select></label>
     <label class="check"><input type="checkbox" id="hLevel" ${how.level ? 'checked' : ''}> Level. With a rubric, this is the overall level</label>
     <label class="check"><input type="checkbox" id="hRubric" ${how.rubric?.length ? 'checked' : ''}> Rubric, one level per criterion</label>
@@ -1055,6 +1078,8 @@ function readSetup() {
     comment: $('#hComment').checked,
   };
   if ($('#hScale').value === 'egsn') d.how.scale = 'egsn';
+  const alt = Number($('#hAltOut').value);
+  if (d.how.score && $('#hAlt').checked && alt > 0) Object.assign(d.how.score, { alt, altLabel: $('#hAltLabel').value.trim() || 'Modified' });
   if (d.isNew) { d.saveTpl = $('#mSaveTpl').checked; d.tplName = $('#mTplName').value.trim(); }
 }
 async function saveSetup() {
@@ -1699,13 +1724,14 @@ const CHG = {
     else if (d.f === 'comment') c.comment = el.value;
     else if (d.f === 'rub') c.rub = { ...(c.rub || {}), [d.r]: el.value };
     else if (d.f === 'chk') c.chk = { ...(c.chk || {}), [d.r]: el.checked };
+    else if (d.f === 'mod') c.mod = el.checked;
     put(m);
     const row = el.closest('tr');
     if (d.f === 'code' && row) {
       row.className = c.code ? 'coded code-' + c.code : '';
       row.querySelectorAll('[data-hchg="cell"]').forEach(x => { if (x.dataset.f !== 'code') x.disabled = !!c.code; });
     }
-    if (d.f === 'score' && row) { const p = row.querySelector('.pctv'); if (p) p.textContent = c.score !== '' ? pct(c.score, m.how.score.out) + '%' : ''; }
+    if ((d.f === 'score' || d.f === 'mod') && row) { const p = row.querySelector('.pctv'); if (p) p.textContent = c.score !== '' && c.score != null ? pct(c.score, outFor(m, c)) + '%' : ''; }
     const cnt = $('#hubCounts'); if (cnt) cnt.innerHTML = countsLine(markCounts(m));
   },
   restore: async (d, el) => {

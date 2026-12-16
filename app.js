@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=34';
-import * as S from './sync.js?v=34';
-import { fetchSheet } from './sheets.js?v=34';
-import * as T from './timetable.js?v=34';
-import * as D from './daysheet.js?v=34';
-import * as G from './guides.js?v=34';
-import * as H from './hub.js?v=34';
+import * as E from './engine.js?v=35';
+import * as S from './sync.js?v=35';
+import { fetchSheet } from './sheets.js?v=35';
+import * as T from './timetable.js?v=35';
+import * as D from './daysheet.js?v=35';
+import * as G from './guides.js?v=35';
+import * as H from './hub.js?v=35';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
