@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=36';
-import * as S from './sync.js?v=36';
-import { fetchSheet } from './sheets.js?v=36';
-import * as T from './timetable.js?v=36';
-import * as D from './daysheet.js?v=36';
-import * as G from './guides.js?v=36';
-import * as H from './hub.js?v=36';
+import * as E from './engine.js?v=37';
+import * as S from './sync.js?v=37';
+import { fetchSheet } from './sheets.js?v=37';
+import * as T from './timetable.js?v=37';
+import * as D from './daysheet.js?v=37';
+import * as G from './guides.js?v=37';
+import * as H from './hub.js?v=37';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -341,22 +341,22 @@ function slotCard(e, date, past) {
     return `<div class="card block duty-card${edit ? ' tap' : ''}" ${open}>
     <div class="row"><span class="time">${esc(b.time)}</span>${dutyChip}<span class="small muted">${esc(name)}</span><span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
     <div class="lesson-title" ${open}>${esc(b.duty)}${b.dutyOneDay ? ' <span class="small muted">(this day only)</span>' : ''}</div>
-    ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}${daily ? `<div class="note">${esc(daily)}</div>` : ''}</div>`;
+    ${weekly ? `<div class="note">${linkify(weekly)}</div>` : ''}${daily ? `<div class="note">${linkify(daily)}</div>` : ''}</div>`;
   }
   if (titled(kind)) {
     const title = kindTitle(kind, name), open = edit ? `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" data-block="${b.id}" data-date="${date}"` : '';
     return `<div class="card block ${kind}-card${edit ? ' tap' : ''}" ${open}>
     <div class="row"><span class="time">${esc(b.time)}</span>${kindChip(kind)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>${edit ? `<button class="btn ghost sm" ${open} aria-label="Options">⋯</button>` : ''}</div>
     ${title ? `<div class="lesson-title" ${open}>${esc(title)}</div>` : edit ? `<button class="btn plan-type w100" ${open}>✎ ${kind === 'prep' ? 'Add a note (a meeting, marking)' : 'What is it? Name it (like Class Celebration)'}</button>` : ''}
-    ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}
-    ${daily ? `<div class="note">${weekly ? '<b>This day:</b> ' : ''}${esc(daily)}</div>` : ''}
+    ${weekly ? `<div class="note">${linkify(weekly)}</div>` : ''}
+    ${daily ? `<div class="note">${weekly ? '<b>This day:</b> ' : ''}${linkify(daily)}</div>` : ''}
   </div>`;
   }
   if (kind === 'break' && !weekly && !daily && !b.changed) return `<div class="break"><span class="time">${esc(b.time)}</span><span class="grow">${esc(name)}</span>${btn}</div>`;
   return `<div class="slot kind-${kind}">
     <div class="row"><span class="time">${esc(b.time)}</span><span class="slot-name">${esc(name)}</span>${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? '<span class="small muted">this day only</span>' : ''}<span class="grow"></span>${btn}</div>
-    ${weekly ? `<div class="note">${esc(weekly)}</div>` : ''}
-    ${daily ? `<div class="note">${weekly ? '<b>This day:</b> ' : ''}${esc(daily)}</div>` : ''}
+    ${weekly ? `<div class="note">${linkify(weekly)}</div>` : ''}
+    ${daily ? `<div class="note">${weekly ? '<b>This day:</b> ' : ''}${linkify(daily)}</div>` : ''}
   </div>`;
 }
 
@@ -505,18 +505,21 @@ function weekRow(e, d, t) {
   const tags = `${b.oneOff ? (b.joined ? ` · joined, until ${E.clock(E.timeRange(b.time)[1])}` : ' · this day only') : ''}${b.changed ? ' · changed' : ''}`;
   if (!e.classId) {
     const name = E.blockName(b, st.dayNotes[d]?.[b.id]);
+    // Notes for every week, then for this day only. Links in them open the link.
+    const wk = b.notes || '', dy = st.dayNotes[d]?.[b.id]?.notes || '';
+    const slotNotes = (wk ? `<div class="wnotes">${linkify(wk)}</div>` : '') + (dy ? `<div class="wnotes">${wk ? '<b>This day:</b> ' : ''}${linkify(dy)}</div>` : '');
     const act = past && b.oneOff ? '' : `data-act="${b.oneOff ? 'blockMenu' : 'slotSheet'}" ${where}`;
     const k = E.kindOf(b);
     if (b.dutyOff) return `<div class="wrow cls duty-row is-off" style="--c:var(--dutyc)" ${act}><span class="wtime">${time}</span>
     <div class="grow"><div class="wcls">Duty <span class="muted">· ${esc(name)}</span></div><div class="wtitle">${dutyOffLine(b)}</div></div></div>`;
     if (b.duty) return `<div class="wrow cls duty-row" style="--c:var(--dutyc)" ${act}><span class="wtime">${time}</span>
-    <div class="grow"><div class="wcls">Duty <span class="muted">· ${esc(name)}${b.dutyOneDay ? ' · this day only' : ''}${tags}</span></div><div class="wtitle"><b>${esc(b.duty)}</b></div></div></div>`;
+    <div class="grow"><div class="wcls">Duty <span class="muted">· ${esc(name)}${b.dutyOneDay ? ' · this day only' : ''}${tags}</span></div><div class="wtitle"><b>${esc(b.duty)}</b></div>${slotNotes}</div></div>`;
     if (titled(k)) {
       const title = kindTitle(k, name);
       return `<div class="wrow cls ${k}-row" style="--c:var(--${k}c)" ${act}><span class="wtime">${time}</span>
-    <div class="grow"><div class="wcls">${E.KINDS[k]}<span class="muted">${tags}</span></div><div class="wtitle">${title ? `<b>${esc(title)}</b>` : `<span class="muted">${past ? '' : k === 'prep' ? 'Tap to add a note' : 'Tap to name it'}</span>`}</div></div></div>`;
+    <div class="grow"><div class="wcls">${E.KINDS[k]}<span class="muted">${tags}</span></div><div class="wtitle">${title ? `<b>${esc(title)}</b>` : slotNotes && k === 'prep' ? '' : `<span class="muted">${past ? '' : k === 'prep' ? 'Tap to add a note' : 'Tap to name it'}</span>`}</div>${slotNotes}</div></div>`;
     }
-    return `<div class="wrow slot kind-${E.kindOf(b)}" ${act}><span class="wtime">${time}</span><span class="grow">${esc(name)}<span class="small">${tags}</span></span></div>`;
+    return `<div class="wrow slot kind-${E.kindOf(b)}" ${act}><span class="wtime">${time}</span><span class="grow">${esc(name)}<span class="small">${tags}</span>${slotNotes}</span></div>`;
   }
   const c = E.getClass(st, e.classId); const l = st.lessons[e.lessonId];
   const w = !l && e.waitingFor && st.lessons[e.waitingFor];
