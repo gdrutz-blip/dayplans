@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=35';
-import * as S from './sync.js?v=35';
-import { fetchSheet } from './sheets.js?v=35';
-import * as T from './timetable.js?v=35';
-import * as D from './daysheet.js?v=35';
-import * as G from './guides.js?v=35';
-import * as H from './hub.js?v=35';
+import * as E from './engine.js?v=36';
+import * as S from './sync.js?v=36';
+import { fetchSheet } from './sheets.js?v=36';
+import * as T from './timetable.js?v=36';
+import * as D from './daysheet.js?v=36';
+import * as G from './guides.js?v=36';
+import * as H from './hub.js?v=36';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -173,13 +173,14 @@ function detailsHtml(text) {
   }).join('\n');
 }
 
-function lessonBody(l, key, { showLinks = true } = {}) {
+function lessonBody(l, key, { showLinks = true, more = '' } = {}) {
   if (!l) return '';
   const open = ui.open.has(key);
   return `
     <div class="lesson-title">${esc(l.title)}${l.extra ? '<span class="extra-tag">extra</span>' : ''}</div>
     ${unitTitle(l) ? `<div class="unit-name">${esc(unitTitle(l))}</div>` : ''}
-    ${l.note ? `<div class="note">${esc(l.note)}</div>` : ''}
+    ${l.note ? `<div class="note">${linkify(l.note)}</div>` : ''}
+    ${more ? `<div class="note more-note">${linkify(more)}</div>` : ''}
     ${showLinks ? linksHtml(l.links) : ''}
     ${l.details ? `<button class="btn ghost sm" data-act="toggle" data-key="${esc(key)}">${open ? 'Hide' : 'Show'} full instructions ${open ? '▴' : '▾'}</button>
       ${open ? `<div class="details">${detailsHtml(l.details)}</div>` : ''}` : ''}`;
@@ -392,8 +393,8 @@ function blockCard(e, date, interactive, past) {
   return `<div class="card block ${stateCls}${tap}">
     <div class="row"><span class="time">${esc(b.time)}</span>${chip(e.classId)}${b.changed ? '<span class="small muted">changed</span>' : ''}${b.oneOff ? `<span class="small muted">${b.joined ? 'joined, this day only' : 'this day only'}</span>` : ''}<span class="grow"></span>
       ${!past ? `<button class="btn ghost sm" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="${e.lessonId || ''}" aria-label="Options">⋯</button>` : ''}</div>
-    ${e.typed ? `<div class="lesson-title" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">${esc(e.typed)}</div><div class="small muted">Typed for this day${!past ? ' · tap to change' : ''}</div>`
-      : l ? lessonBody(l, key) : !past && date >= today() ? `<button class="btn plan-type w100" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">✎ ${e.waitingFor ? 'Free period. Type a plan for it' : 'Type a plan for this period'}</button>${e.waitingFor ? `<div class="small muted" style="margin-top:4px">📅 ${esc(waitText(e.waitingFor))}.</div>`
+    ${e.typed ? `<div class="lesson-title" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">${esc(e.typed)}</div><div class="small muted">Typed for this day${!past ? ' · tap to change' : ''}</div>${(m => m ? `<div class="note more-note">${linkify(m)}</div>` : '')(E.moreFor(st, date, b.id, ''))}`
+      : l ? lessonBody(l, key, { more: E.moreFor(st, date, b.id, l.id) }) : !past && date >= today() ? `<button class="btn plan-type w100" data-act="blockMenu" data-block="${b.id}" data-date="${date}" data-lesson="">✎ ${e.waitingFor ? 'Free period. Type a plan for it' : 'Type a plan for this period'}</button>${e.waitingFor ? `<div class="small muted" style="margin-top:4px">📅 ${esc(waitText(e.waitingFor))}.</div>`
         : `<div class="small muted" style="margin-top:4px">${E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'} <a href="#" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? 'Check my Sheet' : 'Import a unit'}</a></div>`}` : e.waitingFor ? `<div class="lesson-title muted">No lesson planned</div><div class="small muted">📅 ${esc(waitText(e.waitingFor))}.</div>` : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
       ${!past ? `<button class="btn sm" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? '↻ Check my Sheet' : 'Import a unit'}</button>` : ''}`}
     ${remindersHtml(date, b.id, { edit: !past, open: ui.remOpen === `${date}|${b.id}` })}
@@ -523,9 +524,12 @@ function weekRow(e, d, t) {
   const state = e.result === 'done' ? 'is-done' : e.result === 'notdone' ? 'is-notdone' : '';
   const rems = E.remindersFor(st, d, b.id);
   const remLine = rems.length ? `<div class="wrem">${rems.map(r => `<span class="${r.done ? 'done' : ''}">📝 ${esc(r.text)}</span>`).join('')}</div>` : '';
-  // Notes, clipped to 3 lines. A tap opens the period's sheet like the lesson does; a link in them opens the link.
+  // The lesson's Note (from the Sheet), your Notes, then its links. A tap opens the period's sheet like the
+  // lesson does; a link in them opens the link.
   const notes = E.moreFor(st, d, b.id, e.lessonId);
-  const noteLine = notes ? `<div class="wnotes">${linkify(notes)}</div>` : '';
+  const noteLine = (l && !e.typed && l.note ? `<div class="wnotes wnote-s">${linkify(l.note)}</div>` : '')
+    + (notes ? `<div class="wnotes">${linkify(notes)}</div>` : '')
+    + (l && !e.typed && l.links?.length ? `<div class="wnotes wlinks">${l.links.map(k => `<a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label || E.linkLabel(k.url))}</a>`).join(' ')}</div>` : '');
   return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
     <span class="wtime">${time}</span>
     <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${noteLine}${remLine}</div>
@@ -1859,7 +1863,7 @@ document.addEventListener('click', e => {
   if (tab) return A.tab({ tab: tab.dataset.tab });
   const el = e.target.closest('[data-act]');
   if (!el || el.tagName === 'A' && !el.dataset.act) return;
-  if (e.target.closest('.wnotes a')) return; // a link in Week notes opens the link, not the sheet
+  if (e.target.closest('.wnotes a, .note a')) return; // a link in notes opens the link, not the sheet
   // A whole card opens its menu, but a link, box or button inside it does its own thing.
   const ctl = e.target.closest('a, button, input, textarea, select, label, summary, form, .details');
   if (ctl && ctl !== el && el.contains(ctl)) return;
