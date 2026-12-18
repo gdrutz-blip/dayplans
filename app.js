@@ -36,6 +36,7 @@ function migrate(s) {
   out.dayNotes = { ...(s.dayNotes || {}) };
   out.extraBlocks = { ...(s.extraBlocks || {}) };
   out.reminders = { ...(s.reminders || {}) };
+  out.orderTweaks = { ...(s.orderTweaks || {}) };
   out.dayPlans = { ...(s.dayPlans || {}) };
   out.dayMore = { ...(s.dayMore || {}) };
   out.dayTop = { ...(s.dayTop || {}) };
@@ -712,6 +713,7 @@ async function syncSheet({ quiet = false } = {}) {
     for (const c of st.classes) {
       if (!byClass[c.id]) continue;
       c.order = E.mergeRows(st, c.id, c.order, byClass[c.id], 'sheet');
+      E.reapplyTweaks(st, c.id);
       n += byClass[c.id].length;
     }
     const changed = before !== JSON.stringify([st.classes, st.lessons, st.units]);
@@ -948,7 +950,7 @@ function blockMenu(blockId, date, lessonId) {
 }
 // Reschedule (and Edit lesson, when there is one): the two buttons under a period's plan.
 function periodButtons(cur, date, l) {
-  const rs = rsRows(cur, date, l).length ? `<button class="btn rs-open ${l ? '' : 'full'}" data-act="reschedule" data-block="${cur.id}" data-date="${date}" data-lesson="${l?.id || ''}">📅 Reschedule…</button>` : '';
+  const rs = rsRows(cur, date, l).all.length ? `<button class="btn rs-open ${l ? '' : 'full'}" data-act="reschedule" data-block="${cur.id}" data-date="${date}" data-lesson="${l?.id || ''}">📅 Reschedule…</button>` : '';
   const ed = l ? `<button class="btn ${rs ? '' : 'full'}" data-act="editLesson" data-id="${l.id}">✎ Edit lesson</button>` : '';
   return rs || ed ? `<div class="actions">${rs}${ed}</div>` : '';
 }
@@ -977,35 +979,45 @@ function moveChoices(cur, date) {
 const swapChoices = (cur, date) => E.blocksFor(st, date).filter(b => b.classId && b.id !== cur.id && b.classId !== cur.classId);
 const joinChoices = (cur, date) => E.joinable(st, date, cur.id);
 
-// The menu's rows for one period. Empty when nothing can change (a past class period, say).
+// The class's lessons still to teach, in order.
+const pendingOf = classId => (E.getClass(st, classId)?.order || []).filter(id => st.lessons[id] && !st.lessons[id].done);
+const whenOf = id => E.plan(st, today()).when[id];
+
+// The menu's rows for one period, in two groups: the lesson (its place in the class's order) and the
+// period (the timetable that day). Both empty when nothing can change (a past class period, say).
 function rsRows(cur, date, l) {
   const ids = `data-block="${cur.id}" data-date="${date}"`, lid = `data-lesson="${l?.id || ''}"`;
   const step = s => `data-act="rsStep" data-step="${s}" ${ids} ${lid}`;
-  const rows = [], live = date >= today();
+  const lesson = [], period = [], live = date >= today();
   const name = cur.classId ? E.className(st, cur.classId) : '';
   const typed = cur.classId ? E.dayPlanFor(st, date, cur.id) : '';
   const next = cur.classId && live ? E.nextClassDate(st, cur.classId, date) : null;
-  if (cur.classId && live) {
-    if (typed && next) rows.push(rsRow(`data-act="bumpTyped" ${ids}`, '⏭', `Push to next class (${E.fmtDate(next)})`, `“${typed}” moves there. What comes after it moves one class later.`));
-    else if (l && next) rows.push(rsRow(`data-act="moveTo" ${ids} ${lid} data-to="${next}"`, '⏭', `Push to next class (${E.fmtDate(next)})`, `“${l.title}” and the ${name} lessons after it each move one class later.`));
-    if (!cur.oneOff && !typed && moveChoices(cur, date).length) rows.push(rsRow(step('move'), '📅', 'Move to another day', `Pick the day. Later ${name} lessons move along with it.`, { step: 1 }));
-    if (!cur.oneOff && swapChoices(cur, date).length) rows.push(rsRow(step('swap'), '⇄', 'Swap times with another class', `Only ${E.fmtDate(date)} changes. Each class keeps its own lesson.`, { step: 1 }));
-    if (joinChoices(cur, date).length) rows.push(rsRow(step('join'), '⛓', 'Make it one long period', 'Join it with the period next to it, for a test.', { step: 1 }));
-    if (l && !cur.oneOff) rows.push(rsRow(`data-act="insertExtra" data-lesson="${l.id}"`, '＋', 'Add an extra lesson before this one', `Review or catch-up. “${l.title}” moves to the next class.`));
+  if (cur.classId && live && typed) {
+    if (next) lesson.push(rsRow(`data-act="bumpTyped" ${ids}`, '⏭', `Push to next class (${E.fmtDate(next)})`, `“${typed}” moves there. What comes after it moves one class later.`));
+    lesson.push(rsRow(`data-act="cancelTyped" ${ids}`, '✕', 'Cancel this plan', `“${typed}” is removed and the next ${name} lesson is taught here.`, { danger: 1 }));
+  } else if (cur.classId && live && l) {
+    const q = pendingOf(cur.classId), i = q.indexOf(l.id);
+    const prev = i > 0 ? st.lessons[q[i - 1]] : null, nxt = i >= 0 && i < q.length - 1 ? st.lessons[q[i + 1]] : null;
+    if (next) lesson.push(rsRow(`data-act="moveTo" ${ids} ${lid} data-to="${next}"`, '⏭', `Push to next class (${E.fmtDate(next)})`, `Not today. It and the ${name} lessons after it each move one class later.`));
+    if (next) lesson.push(rsRow(`data-act="lContinue" ${lid}`, '⤵', 'Continue it next class', `It takes two classes: “(continued)” is added for ${E.fmtDate(next)}, and later lessons move one class later.`));
+    if (!cur.oneOff && moveChoices(cur, date).length) lesson.push(rsRow(step('move'), '📅', 'Move to another day', `Pick the day. Later ${name} lessons move along with it.`, { step: 1 }));
+    if (prev) { const w = whenOf(prev.id); lesson.push(rsRow(`data-act="lSwapNear" ${lid} data-with="${prev.id}"`, '⇅', 'Swap with the lesson before', `“${prev.title}” is taught here${w ? `, and this one on ${E.fmtDate(w)}` : ''}.`)); }
+    if (nxt) { const w = whenOf(nxt.id); lesson.push(rsRow(`data-act="lSwapNear" ${lid} data-with="${nxt.id}"`, '⇅', 'Swap with the next lesson', `“${nxt.title}” is taught here${w ? `, and this one on ${E.fmtDate(w)}` : ''}.`)); }
+    if (q.length - i > 2) lesson.push(rsRow(step('pick'), '🔀', 'Teach a different lesson here', `Pick a later ${name} lesson. It comes first; the rest keep their order.`, { step: 1 }));
+    if (!cur.oneOff) lesson.push(rsRow(`data-act="insertExtra" data-lesson="${l.id}"`, '＋', 'Add an extra lesson before this one', 'Review or catch-up. This lesson moves to the next class.'));
+    // What this period would teach instead, worked out on a copy.
+    const sim = structuredClone(st); E.cancelLesson(sim, date, cur.id, l.id);
+    const after = (E.plan(sim, today()).days[date] || []).find(e => e.block.id === cur.id)?.lessonId;
+    lesson.push(rsRow(`data-act="cancelLesson" ${ids} ${lid}`, '✕', 'Skip this lesson', `Not needed${after ? `; “${st.lessons[after].title}” is taught here instead` : ''}. Bring it back any time from Unit plans.`, { danger: 1 }));
   }
-  if (!cur.oneOff) rows.push(rsRow(step('change'), '🔁', `Change this period for ${E.fmtDate(date)}`, cur.classId ? 'An assembly, trip, prep or another class instead.' : 'Make it a class, prep or something else that day.', { step: 1 }));
-  if (!cur.oneOff && cur.changed) rows.push(rsRow(`data-act="ovClear" ${ids}`, '↩', 'Back to the usual timetable', `Undo the change for ${E.fmtDate(date)}.`));
   if (cur.classId && live) {
-    if (typed) rows.push(rsRow(`data-act="cancelTyped" ${ids}`, '✕', 'Cancel this plan', `“${typed}” is removed and the next ${name} lesson is taught here.`, { danger: 1 }));
-    else if (l) {
-      // What this period would teach instead, worked out on a copy.
-      const sim = structuredClone(st); E.cancelLesson(sim, date, cur.id, l.id);
-      const after = (E.plan(sim, today()).days[date] || []).find(e => e.block.id === cur.id)?.lessonId;
-      rows.push(rsRow(`data-act="cancelLesson" ${ids} ${lid}`, '✕', 'Cancel this lesson', `Dropped for good${after ? `; “${st.lessons[after].title}” is taught here instead` : ''}. Bring it back from Unit plans.`, { danger: 1 }));
-    }
+    if (!cur.oneOff && swapChoices(cur, date).length) period.push(rsRow(step('swap'), '⇄', 'Swap times with another class', `Only ${E.fmtDate(date)} changes. Each class keeps its own lesson.`, { step: 1 }));
+    if (joinChoices(cur, date).length) period.push(rsRow(step('join'), '⛓', 'Make it one long period', 'Join it with the period next to it, for a test.', { step: 1 }));
   }
-  if (cur.oneOff) rows.push(rsRow(`data-act="oneOffDel" ${ids}`, '✕', cur.joined ? 'Split back into the usual periods' : 'Remove it', cur.joined ? '' : cur.replaces?.length ? 'The usual timetable comes back.' : `It was added for ${E.fmtDate(date)} only.`, { danger: 1 }));
-  return rows;
+  if (!cur.oneOff) period.push(rsRow(step('change'), '🔁', `Change this period for ${E.fmtDate(date)}`, cur.classId ? 'An assembly, trip, prep or another class instead.' : 'Make it a class, prep or something else that day.', { step: 1 }));
+  if (!cur.oneOff && cur.changed) period.push(rsRow(`data-act="ovClear" ${ids}`, '↩', 'Back to the usual timetable', `Undo the change for ${E.fmtDate(date)}.`));
+  if (cur.oneOff) period.push(rsRow(`data-act="oneOffDel" ${ids}`, '✕', cur.joined ? 'Split back into the usual periods' : 'Remove it', cur.joined ? '' : cur.replaces?.length ? 'The usual timetable comes back.' : `It was added for ${E.fmtDate(date)} only.`, { danger: 1 }));
+  return { lesson, period, all: [...lesson, ...period] };
 }
 
 function rescheduleSheet(blockId, date, lessonId, step) {
@@ -1015,12 +1027,20 @@ function rescheduleSheet(blockId, date, lessonId, step) {
   const dn = st.dayNotes[date]?.[cur.id];
   const what = cur.classId ? E.className(st, cur.classId) : E.blockName(cur, dn);
   const typed = cur.classId ? E.dayPlanFor(st, date, cur.id) : '';
-  const titles = { move: 'Move to which day?', swap: 'Swap with which class?', join: 'Join with which period?', change: `What is it on ${E.fmtDate(date)}?` };
+  const titles = { pick: 'Teach which lesson here?', move: 'Move to which day?', swap: 'Swap with which class?', join: 'Join with which period?', change: `What is it on ${E.fmtDate(date)}?` };
   const head = `<div class="rs-top"><button type="button" class="btn ghost sm" data-act="rsBack" ${ids} ${lid} data-step="${step ? 'menu' : ''}">‹ Back</button></div>
     <h2>${esc(step ? titles[step] : 'Reschedule')}</h2>
     <p class="muted rs-sub">${cur.classId ? chip(cur.classId) : ''} ${esc(typed || l?.title || what)} · ${esc(E.fmtDate(date, true))}, ${esc(cur.time)}</p>`;
   let body = '';
-  if (!step) body = rsList(rsRows(cur, date, l));
+  if (!step) {
+    const r = rsRows(cur, date, l);
+    body = (r.lesson.length ? `<div class="rs-group">${typed ? 'This plan' : 'This lesson'}</div>${rsList(r.lesson)}` : '')
+      + (r.period.length ? `<div class="rs-group">This period</div>${rsList(r.period)}` : '');
+  } else if (step === 'pick') {
+    const q = pendingOf(cur.classId), i = q.indexOf(l?.id);
+    body = rsList(q.slice(i + 1, i + 11).map(id => { const w = whenOf(id); return rsRow(`data-act="lTeachHere" ${lid} data-with="${id}"`, '📘', st.lessons[id].title, w ? `Now planned for ${E.fmtDate(w)}` : ''); }))
+      + `<p class="small muted">The lesson you pick is taught here. “${esc(l?.title || '')}” and everything after it move one class later.</p>`;
+  }
   else if (step === 'move') {
     const name = E.className(st, cur.classId);
     body = rsList(moveChoices(cur, date).map(c => rsRow(`data-act="moveTo" ${ids} ${lid} data-to="${c.d}"`, '📅', E.fmtDate(c.d, true), c.add ? `No ${name} that day, so a period is added.` : '')))
@@ -1585,6 +1605,25 @@ const A = {
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
   reschedule: d => rescheduleSheet(d.block, d.date, d.lesson),
   rsStep: d => rescheduleSheet(d.block, d.date, d.lesson, d.step),
+  lContinue: d => {
+    const l = st.lessons[d.lesson]; if (!l) return;
+    const c = E.getClass(st, l.classId);
+    const x = E.newLesson(st, c.id, { title: `${l.title} (continued)`, note: l.note, links: l.links, unitId: l.unitId, extra: true }, c.order.indexOf(l.id) + 1);
+    const w = whenOf(x.id);
+    closeSheet(); save(`“${l.title}” takes two classes. It continues ${w ? E.fmtDate(w) : 'next class'}.`);
+  },
+  lSwapNear: d => {
+    const a = st.lessons[d.lesson], b = st.lessons[d.with]; if (!a || !b) return;
+    if (!E.tweakOrder(st, a.classId, { swap: [a.id, b.id] })) return toast('Those two lessons can’t be swapped.');
+    const w = whenOf(a.id);
+    closeSheet(); save(`Swapped. “${b.title}” comes first; “${a.title}” is now ${w ? E.fmtDate(w) : 'later'}.`);
+  },
+  lTeachHere: d => {
+    const a = st.lessons[d.lesson], b = st.lessons[d.with]; if (!a || !b) return;
+    if (!E.tweakOrder(st, a.classId, { move: b.id, before: a.id })) return toast('That lesson can’t be moved.');
+    const w = whenOf(b.id);
+    closeSheet(); save(`“${b.title}” is now ${w ? E.fmtDate(w) : 'next'}. “${a.title}” and the rest follow in order.`);
+  },
   rsBack: d => {
     if (d.step) return rescheduleSheet(d.block, d.date, d.lesson);
     const cur = E.blocksFor(st, d.date).find(b => b.id === d.block);

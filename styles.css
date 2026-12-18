@@ -371,3 +371,5 @@ dialog#sheet:focus { outline: none; }
 .rs-tx span { font-size: 13px; color: var(--muted); }
 .rs-go { flex: none; color: var(--muted); font-size: 22px; line-height: 1; }
 .rs-row.danger b, .rs-row.danger .rs-ic { color: var(--bad); }
+.rs-group { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; margin: 14px 2px 6px; }
+.rs-group:first-of-type { margin-top: 6px; }
