@@ -131,3 +131,8 @@ Sign-in to Google lasts about an hour; tap **Connect Google** again when it asks
 - No student names or personal information go in the planner, the Sheet or supply links. Student names and marks live only in the Teacher hub, locked before they leave your device.
 - The app stores only lesson text and links. Links still need whatever sign-in the file needs.
 - Supply links made without sync carry the plan inside the link itself. With sync on, you can keep one live link that updates itself.
+
+## Checks before a change goes live
+
+- `node --test tests/engine.test.mjs` runs the planning checks (lesson order, Sheet refresh, swap, join and split, bump, start dates, day cycle). No browser or install needed, just Node.
+- `node tools/version.mjs` checks that `index.html`, `sw.js` and every import use the same `?v=` number (phones keep each version's files, so a mismatch can mix old and new code). `node tools/version.mjs --bump` moves them all to the next number together.

@@ -60,17 +60,39 @@ export function noSchoolLabel(st, date) {
 }
 
 // Which timetable day a date uses: weekday 1-5, or Day 1..N in a rotating cycle. null = no school.
+// In a cycle, counting school days from the anchor date is slow for dates far away, and the plan asks for
+// hundreds of dates, so the counts are kept (for this state) until the cycle or the no-school days change.
+const dayCache = new WeakMap();
+function cycleCounts(st) {
+  const sig = JSON.stringify([st.cycle, st.noSchool]);
+  let c = dayCache.get(st);
+  if (!c || c.sig !== sig) { c = { sig, n: new Map() }; dayCache.set(st, c); }
+  return c.n;
+}
+// School days from the anchor date up to (not including) date; negative before the anchor.
+function schoolDaysFrom(st, anchor, date) {
+  const memo = cycleCounts(st);
+  if (memo.has(date)) return memo.get(date);
+  let k;
+  if (date === anchor) k = 0;
+  else if (date > anchor) {
+    const prev = addDays(date, -1);
+    if (memo.has(prev)) k = memo.get(prev) + (noSchoolLabel(st, prev) ? 0 : 1);
+    else { k = 0; for (let d = anchor; d < date; d = addDays(d, 1)) { if (!memo.has(d)) memo.set(d, k); if (!noSchoolLabel(st, d)) k++; } }
+  } else {
+    const next = addDays(date, 1);
+    if (memo.has(next)) k = memo.get(next) - (noSchoolLabel(st, date) ? 0 : 1);
+    else { k = 0; for (let d = date; d < anchor; d = addDays(d, 1)) if (!noSchoolLabel(st, d)) k--; }
+  }
+  memo.set(date, k);
+  return k;
+}
 export function dayKey(st, date) {
   if (noSchoolLabel(st, date)) return null;
   const cy = st.cycle;
   if (!cy?.on || !cy.anchorDate) return weekday(date);
   const L = Number(cy.length) || 5;
-  let k = 0;
-  if (date >= cy.anchorDate) {
-    for (let d = cy.anchorDate; d < date; d = addDays(d, 1)) if (!noSchoolLabel(st, d)) k++;
-  } else {
-    for (let d = date; d < cy.anchorDate; d = addDays(d, 1)) if (!noSchoolLabel(st, d)) k--;
-  }
+  const k = schoolDaysFrom(st, cy.anchorDate, date);
   return ((((Number(cy.anchorDay) - 1 + k) % L) + L) % L) + 1;
 }
 export function dayName(st, key) { return st.cycle?.on ? `Day ${key}` : WEEKDAYS[key]; }
@@ -305,12 +327,17 @@ export function removeOneOff(st, date, id) {
   const back = x.joined && x.replaces?.[0];
   if (st.dayPlans?.[date]?.[id]) { const t = st.dayPlans[date][id]; setDayPlan(st, date, id, ''); if (back) setDayPlan(st, date, back, t); }
   if (st.dayMore?.[date]?.[id]) { const t = st.dayMore[date][id]; setMore(st, date, id, null, ''); if (back) setMore(st, date, back, null, t); }
-  // Reminders on it go back to the block it replaced, so none are lost.
+  // Reminders on it go back to the period each came from (joined periods keep track), else to the first
+  // block it replaced, so none are lost.
   const rem = st.reminders?.[date]?.[id];
   if (rem) {
     delete st.reminders[date][id];
-    const to = x.replaces?.[0];
-    if (to) (st.reminders[date][to] ||= []).push(...rem);
+    const reps = x.replaces || [];
+    for (const r of rem) {
+      const to = reps.includes(r.from) ? r.from : reps[0];
+      delete r.from;
+      if (to) (st.reminders[date][to] ||= []).push(r);
+    }
     if (!Object.keys(st.reminders[date]).length) delete st.reminders[date];
   }
 }
@@ -349,13 +376,15 @@ export function joinBlocks(st, date, keepId, otherId) {
   const x = addOneOff(st, date, { time: `${clock(Math.min(ks, os))}–${clock(Math.max(ke, oe))}`, classId: k.classId }, reps);
   x.joined = true;
   // That day's typed plan and notes on the kept period carry over; reminders on either come along.
-  const moveKey = (k2, from) => {
-    const day = st[k2]?.[date]; if (!day || day[from] === undefined) return;
-    if (k2 === 'reminders') (day[x.id] ||= []).push(...day[from]); else if (day[x.id] === undefined) day[x.id] = day[from];
+  // Each reminder remembers its own period (from), so Split back puts it there again.
+  const moveKey = (k2, b) => {
+    const from = b.id, day = st[k2]?.[date]; if (!day || day[from] === undefined) return;
+    if (k2 === 'reminders') (day[x.id] ||= []).push(...day[from].map(r => (b.oneOff && r.from) ? r : { ...r, from }));
+    else if (day[x.id] === undefined) day[x.id] = day[from];
     delete day[from];
   };
-  for (const key of ['dayPlans', 'dayMore', 'reminders']) moveKey(key, k.id);
-  moveKey('reminders', o.id);
+  for (const key of ['dayPlans', 'dayMore', 'reminders']) moveKey(key, k);
+  moveKey('reminders', o);
   return x;
 }
 
@@ -429,11 +458,13 @@ export function nextSchoolDays(st, from, n, includeFrom = false) {
 export function anchorStatus(st, a, today, pl) {
   const cls = getClass(st, a.classId);
   const blockDates = [];
+  let held = 0, heldUntil = null;
   for (let d = today; d < a.date; d = addDays(d, 1)) {
     for (const e of pl.days[d] || []) {
       if (e.classId !== a.classId) continue;
       if (d === today && e.result) continue; // already used today
-      if (e.waitingFor) continue; // held back by a start date, so not a class you can teach in
+      // Held back by a start date, so not a class you can teach in. Counted, so the banner can say why.
+      if (e.waitingFor) { held++; heldUntil = st.lessons[e.waitingFor]?.startOn || heldUntil; continue; }
       blockDates.push(d);
     }
   }
@@ -448,7 +479,7 @@ export function anchorStatus(st, a, today, pl) {
   const spare = avail - needed - review;
   const endIdx = avail - review - 1;
   return {
-    avail, needed, review, spare,
+    avail, needed, review, spare, held, heldUntil,
     endBy: endIdx >= 0 ? blockDates[endIdx] : null,
     projected: a.lastLessonId ? pl.when[a.lastLessonId] || null : null,
     past: a.date < today,
@@ -482,11 +513,19 @@ export function tweakOrder(st, classId, t) {
   return true;
 }
 // Do the kept order changes again (after a Sheet refresh). Drops ones whose lessons are gone or all done.
+// Returns how many were dropped while still needed (a lesson renamed or taken out in the Sheet), so the
+// teacher can be told; ones whose lessons are all done are simply finished, not counted.
 export function reapplyTweaks(st, classId) {
-  const c = getClass(st, classId), list = st.orderTweaks?.[classId]; if (!c || !list) return;
+  const c = getClass(st, classId), list = st.orderTweaks?.[classId]; if (!c || !list) return 0;
   const ids = t => t.swap || [t.move, t.before];
-  st.orderTweaks[classId] = list.filter(t => ids(t).every(id => st.lessons[id]) && !ids(t).every(id => st.lessons[id].done) && doTweak(c.order, t));
+  let lost = 0;
+  st.orderTweaks[classId] = list.filter(t => {
+    if (ids(t).every(id => st.lessons[id]?.done)) return false;
+    if (ids(t).every(id => st.lessons[id]) && doTweak(c.order, t)) return true;
+    lost++; return false;
+  });
   if (!st.orderTweaks[classId].length) delete st.orderTweaks[classId];
+  return lost;
 }
 export function newLesson(st, classId, data, index) {
   const c = getClass(st, classId);
@@ -713,16 +752,17 @@ export function mergeRows(st, classId, oldIds, rows, prefix) {
   const byKey = {};
   const mine = l => !!l?.srcKey && l.srcKey.startsWith(prefix + ':');
   for (const id of oldIds) { const l = st.lessons[id]; if (mine(l)) byKey[l.srcKey] = l; }
-  // Extras ride along after the last surviving keyed lesson before them.
-  const attach = new Map(); let last = null; const keptDone = [];
-  for (const id of oldIds) {
+  // Extras ride along after the last surviving keyed lesson before them. So do done lessons that left the
+  // source: they stay where they were, not jump to the top of the list.
+  const attach = new Map(); let last = null;
+  for (const id of [...oldIds]) { // a copy: deleteLesson takes ids out of the class's order, often this same list
     const l = st.lessons[id]; if (!l) continue;
     if (mine(l) && newKeys.has(l.srcKey)) { last = l.srcKey; continue; }
-    if (mine(l)) { if (l.done) keptDone.push(id); else deleteLesson(st, id); continue; }
+    if (mine(l) && !l.done) { deleteLesson(st, id); continue; }
     if (!attach.has(last)) attach.set(last, []);
     attach.get(last).push(id);
   }
-  const out = [...keptDone, ...(attach.get(null) || [])];
+  const out = [...(attach.get(null) || [])];
   for (const { r, key } of keyed) {
     let l = byKey[key];
     if (!l) {
