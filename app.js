@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=39';
-import * as S from './sync.js?v=39';
-import { fetchSheet } from './sheets.js?v=39';
-import * as T from './timetable.js?v=39';
-import * as D from './daysheet.js?v=39';
-import * as G from './guides.js?v=39';
-import * as H from './hub.js?v=39';
+import * as E from './engine.js?v=40';
+import * as S from './sync.js?v=40';
+import { fetchSheet } from './sheets.js?v=40';
+import * as T from './timetable.js?v=40';
+import * as D from './daysheet.js?v=40';
+import * as G from './guides.js?v=40';
+import * as H from './hub.js?v=40';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -234,6 +234,7 @@ function anchorBanner(a, s) {
   return `<div class="banner ${a.lastLessonId ? cls : 'info'}">
     <b>${esc(E.fmtDate(a.date))} · ${esc(a.label)}</b> ${chip(a.classId)}<br>
     ${verdict}. ${s.needed} lesson${s.needed === 1 ? '' : 's'} + ${s.review} review left, ${s.avail} class${s.avail === 1 ? '' : 'es'} before it.
+    ${s.held ? `<br>${s.held} class${s.held === 1 ? ' is' : 'es are'} left free before it, waiting for a lesson that starts ${esc(E.fmtDate(s.heldUntil))}.` : ''}
     ${s.endBy ? `<br>Instruction must end by <b>${esc(E.fmtDate(s.endBy))}</b>.` : ''}</div>`;
 }
 
@@ -709,17 +710,18 @@ async function syncSheet({ quiet = false } = {}) {
       for (const id in r.byClass) (byClass[id] ||= []).push(...r.byClass[id]);
     }
     const before = JSON.stringify([st.classes, st.lessons, st.units]);
-    let n = 0;
+    let n = 0, lost = 0;
     for (const c of st.classes) {
       if (!byClass[c.id]) continue;
       c.order = E.mergeRows(st, c.id, c.order, byClass[c.id], 'sheet');
-      E.reapplyTweaks(st, c.id);
+      lost += E.reapplyTweaks(st, c.id);
       n += byClass[c.id].length;
     }
+    const reset = lost ? ` ${lost} lesson order change${lost > 1 ? 's' : ''} you made here couldn’t be kept, since those lessons changed in the Sheet.` : '';
     const changed = before !== JSON.stringify([st.classes, st.lessons, st.units]);
     st.sheet.lastSync = Date.now();
     st.sheet.lastError = problems.length ? 'Skipped some rows: ' + [...new Set(problems)].join('; ') : '';
-    if (changed || !quiet) save(changed ? `Plans updated from your Sheet (${n} lessons)` : 'Already up to date');
+    if (changed || !quiet) save(changed ? `Plans updated from your Sheet (${n} lessons).${reset}` : 'Already up to date');
     else saveLocal();
   } catch (e) {
     st.sheet.lastError = e.message; saveLocal();
@@ -751,6 +753,7 @@ const sheet = () => $('#sheet');
 // A mouse or trackpad (a computer): boxes are ready to type in. A touch screen: no keyboard until you tap a box.
 const typeReady = () => matchMedia('(pointer: fine)').matches;
 function openSheet(html) {
+  if (notesDirty) saveNotes($('#moreIn'));
   $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal();
   if (!typeReady()) { sheet().focus(); return; } // showModal focuses the first box; move it off so no keyboard
   const pt = $('#sheetBody [data-first]') || $('#ptIn') || $('#snName'); if (pt) { pt.focus(); pt.select(); } // ready to type over
@@ -1120,10 +1123,13 @@ function moreBox(date, blockId, lessonId, edit) {
     <textarea id="moreIn" class="input notes-in" rows="${rows}" data-date="${date}" data-block="${blockId}" data-lesson="${lessonId || ''}" placeholder="Slides: paste the link&#10;Answer key in the blue folder">${esc(text)}</textarea>
     <div class="notes-links" id="notesLinks">${notesLinks(text)}</div></div>`;
 }
-let notesTimer = null;
+// Only notes typed since the last save are saved, so closing the sheet after Bump, Swap, Cancel or Undo
+// doesn't write the box's old text back onto a period whose notes just moved.
+let notesTimer = null, notesDirty = false;
 function saveNotes(ta) {
   clearTimeout(notesTimer); notesTimer = null;
-  if (!ta) return;
+  if (!ta || !notesDirty) return;
+  notesDirty = false;
   const d = ta.dataset;
   if (ta.value.trim() === E.moreFor(st, d.date, d.block, d.lesson)) return;
   E.setMore(st, d.date, d.block, d.lesson, ta.value);
@@ -1133,6 +1139,7 @@ function saveNotes(ta) {
 document.addEventListener('input', e => {
   if (e.target.id !== 'moreIn') return;
   const ta = e.target, s = $('#notesState'); if (s) s.textContent = '';
+  notesDirty = true;
   clearTimeout(notesTimer); notesTimer = setTimeout(() => saveNotes(ta), 800);
 });
 document.addEventListener('focusout', e => { if (e.target.id === 'moreIn') saveNotes(e.target); });
@@ -1723,7 +1730,7 @@ const A = {
     const where = $('#iWhere').value;
     let updated = 0;
     for (const cid of targets) {
-      const c = E.getClass(st, cid);
+      const c = E.getClass(st, cid); if (!c) continue;
       const unitId = E.unitFor(st, cid, title);
       const rows = ls.map(l => ({ ...l, unit: title }));
       const segIds = c.order.filter(id => st.lessons[id]?.unitId === unitId);
@@ -1947,6 +1954,7 @@ document.addEventListener('click', e => {
   if (ctl && ctl !== el && el.contains(ctl)) return;
   if (el.tagName === 'A') e.preventDefault();
   const fn = A[el.dataset.act];
+  if (fn && notesDirty) saveNotes($('#moreIn')); // notes just typed are saved before anything moves them
   if (fn) fn({ ...el.dataset }, el, e);
 });
 document.addEventListener('submit', e => {
@@ -1954,18 +1962,18 @@ document.addEventListener('submit', e => {
   if (dx) { e.preventDefault(); return saveDayExtras(dx); }
   const q = e.target.closest('form[data-form="slotQuick"]');
   if (q) { e.preventDefault(); return A.slotSave(q.dataset); }
+  const r = e.target.closest('form[data-form="remAdd"]');
+  if (r) { e.preventDefault(); return addRem(r); }
   const f = e.target.closest('form[data-form="planType"]'); if (!f) return;
   e.preventDefault(); savePlanType(f);
 });
 // Add a reminder: Enter or the Add button. The box stays open for the next one.
-document.addEventListener('submit', e => {
-  const f = e.target.closest('form[data-form="remAdd"]'); if (!f) return;
-  e.preventDefault();
+function addRem(f) {
   const d = f.dataset, inp = f.querySelector('input');
   if (!E.addReminder(st, d.date, d.block, inp.value)) return inp.focus();
   ui.remOpen = `${d.date}|${d.block}`;
   save('Reminder added'); refreshRems(d.date, d.block, true);
-});
+}
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-chg]'); if (!el) return;
   const fn = CHG[el.dataset.chg]; if (fn) fn({ ...el.dataset }, el, e);

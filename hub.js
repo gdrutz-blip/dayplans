@@ -7,9 +7,9 @@
 // - Once unlocked, the key stays on this device (IndexedDB, not readable as text) until you tap Lock or sign out.
 // - Supply plans, supply links and the day planner backup never include hub data.
 // The code holds no student data. Test with made-up names.
-import * as S from './sync.js?v=39';
-import * as E from './engine.js?v=39';
-import * as G from './google.js?v=39';
+import * as S from './sync.js?v=40';
+import * as E from './engine.js?v=40';
+import * as G from './google.js?v=40';
 
 const LS_KEY = 'dayplans.hub.v1';
 const PASS_ITER = 600000, CODE_ITER = 100000, MIN_PASS = 10;
