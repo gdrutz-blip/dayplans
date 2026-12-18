@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=38';
-import * as S from './sync.js?v=38';
-import { fetchSheet } from './sheets.js?v=38';
-import * as T from './timetable.js?v=38';
-import * as D from './daysheet.js?v=38';
-import * as G from './guides.js?v=38';
-import * as H from './hub.js?v=38';
+import * as E from './engine.js?v=39';
+import * as S from './sync.js?v=39';
+import { fetchSheet } from './sheets.js?v=39';
+import * as T from './timetable.js?v=39';
+import * as D from './daysheet.js?v=39';
+import * as G from './guides.js?v=39';
+import * as H from './hub.js?v=39';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -36,6 +36,7 @@ function migrate(s) {
   out.dayNotes = { ...(s.dayNotes || {}) };
   out.extraBlocks = { ...(s.extraBlocks || {}) };
   out.reminders = { ...(s.reminders || {}) };
+  out.orderTweaks = { ...(s.orderTweaks || {}) };
   out.dayPlans = { ...(s.dayPlans || {}) };
   out.dayMore = { ...(s.dayMore || {}) };
   out.dayTop = { ...(s.dayTop || {}) };
@@ -472,7 +473,7 @@ function viewAhead() {
     <button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button>
     <span class="chip-gap"></span><button data-act="weekSheet">🖨 Print week</button></div>`;
   if (ui.ahead === 'day') {
-    html += `<p class="small muted" style="margin:0 4px 8px">Hold <b>⠿</b> and drag a lesson to another day, or onto another class the same day to swap their times. Tap a lesson to move or swap it. Tap <b>+ Add</b> for a class that's only on one day. Changed your mind? Tap <b>Undo</b> or press Ctrl+Z.</p><div class="week">`;
+    html += `<p class="small muted" style="margin:0 4px 8px">Hold <b>⠿</b> and drag a lesson to another day, or onto another class the same day to swap their times. Tap a lesson, then <b>📅 Reschedule</b>, to push, move, swap or cancel it. Tap <b>+ Add</b> for a class that's only on one day. Changed your mind? Tap <b>Undo</b> or press Ctrl+Z.</p><div class="week">`;
     for (const d of days) {
       const off = E.noSchoolLabel(st, d) || (!E.blocksFor(st, d).length ? 'No timetable' : '');
       if (off) { html += `<section class="wday is-off" data-day="${d}"><div class="whead"><b class="grow">${esc(E.fmtDate(d))}</b></div><div class="wnote off">🌤️ ${esc(off)}</div></section>`; continue; }
@@ -712,6 +713,7 @@ async function syncSheet({ quiet = false } = {}) {
     for (const c of st.classes) {
       if (!byClass[c.id]) continue;
       c.order = E.mergeRows(st, c.id, c.order, byClass[c.id], 'sheet');
+      E.reapplyTweaks(st, c.id);
       n += byClass[c.id].length;
     }
     const changed = before !== JSON.stringify([st.classes, st.lessons, st.units]);
@@ -938,31 +940,136 @@ function blockMenu(blockId, date, lessonId) {
   const base = (st.timetable[E.dayKey(st, date)] || []).find(b => b.id === blockId);
   if (!base) return;
   const l = st.lessons[lessonId];
-  // On top: the plan for the period and its Notes. Everything else waits under More options.
+  // On top: the plan for the period and its Notes. Every way to change the schedule sits behind one Reschedule button.
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(base.time)}</h2>
     ${cur.classId && date >= today() ? planBox(cur, date, l) : l ? `<p style="margin:0 0 4px">${chip(cur.classId)} <b>${esc(l.title)}</b></p>` : ''}
     ${cur.classId ? moreBox(date, blockId, l?.id, date >= today()) : ''}
-    ${moreOptions(`
-    ${bumpBox(cur, date, l)}
-    ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}` : ''}
-    ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
-    ${cur.classId && date >= today() ? swapBox(cur, date) : ''}
-    ${cur.classId && !E.dayPlanFor(st, date, blockId) && date >= today() ? moveBox(cur, date, lessonId) : ''}
-    ${l ? `<div class="actions"><button class="btn full" data-act="insertExtra" data-lesson="${l.id}">+ Insert extra lesson here (review, catch-up)</button>
-      <button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
-    <div class="section-title">Change this block for ${esc(E.fmtDate(date))} only</div>
-    <select class="input" id="ovSel" data-chg="ovSel" data-block="${blockId}" data-date="${date}"><option value="@other">Other (assembly, trip, activity)</option><option value="@prep">Prep</option>
-      <optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}" ${c.id === cur.classId ? 'selected' : ''}>${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup></select>
-    <label class="check" id="ovSwapBox" hidden><input type="checkbox" id="ovSwap" checked> <span></span></label>
-    <div id="ovNoteBox" ${cur.classId ? 'hidden' : ''}>
-      <label class="field">What is it? It shows as the title, like a lesson<input id="ovName" placeholder="Class Celebration" value="${esc(st.dayNotes[date]?.[blockId]?.label || '')}"></label>
-      <label class="field">Notes for this day (optional)<textarea id="ovNotes" rows="3" placeholder="Gym, 10:00. Bring the class at 9:55.">${esc(st.dayNotes[date]?.[blockId]?.notes || '')}</textarea></label></div>
-    <div class="actions"><button class="btn primary" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
-    ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : ''}</div>`, !cur.classId)}
+    ${periodButtons(cur, date, l)}
+    ${cur.classId ? remindersFold(date, blockId) : ''}
     <div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
 }
-// The rarer choices in a period's sheet, folded away until tapped open.
-const moreOptions = (inner, open) => `<details class="more-opts" ${open ? 'open' : ''}><summary>More options</summary>${inner}</details>`;
+// Reschedule (and Edit lesson, when there is one): the two buttons under a period's plan.
+function periodButtons(cur, date, l) {
+  const rs = rsRows(cur, date, l).all.length ? `<button class="btn rs-open ${l ? '' : 'full'}" data-act="reschedule" data-block="${cur.id}" data-date="${date}" data-lesson="${l?.id || ''}">📅 Reschedule…</button>` : '';
+  const ed = l ? `<button class="btn ${rs ? '' : 'full'}" data-act="editLesson" data-id="${l.id}">✎ Edit lesson</button>` : '';
+  return rs || ed ? `<div class="actions">${rs}${ed}</div>` : '';
+}
+function remindersFold(date, blockId) {
+  const n = E.remindersFor(st, date, blockId).length;
+  if (!n && date < today()) return '';
+  return `<details class="more-opts" ${n ? 'open' : ''}><summary>Reminders${n ? ` (${n})` : ''}</summary>${remindersHtml(date, blockId, { edit: date >= today(), open: true })}</details>`;
+}
+
+// ---------------- Reschedule: one menu for every way to change a period ----------------
+// Each choice is one row in the same style. A row with › opens a short second step (pick a day, a class,
+// a period); a row without one does it straight away (and Undo is in the message that follows).
+const rsRow = (attrs, icon, title, sub, { step, danger } = {}) => `<button type="button" class="rs-row${danger ? ' danger' : ''}" ${attrs}>
+  <span class="rs-ic" aria-hidden="true">${icon}</span><span class="rs-tx"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span>${step ? '<span class="rs-go" aria-hidden="true">›</span>' : ''}</button>`;
+const rsList = rows => `<div class="rs-list">${rows.join('')}</div>`;
+const startOf = b => b.time.split(/[–-]/)[0].trim();
+
+// Days a class lesson could move to (the old "Move this lesson to another day" buttons).
+function moveChoices(cur, date) {
+  const next = E.nextClassDate(st, cur.classId, date);
+  const later = E.nextSchoolDays(st, date, 6).filter(d => !next || d <= next);
+  const earlier = []; for (let d = E.addDays(date, -1); d >= today() && earlier.length < 5; d = E.addDays(d, -1)) if (E.blocksFor(st, d).length) earlier.unshift(d);
+  if (!(later.length > 1 || earlier.length)) return [];
+  return [...earlier.map(d => ({ d })), ...later.filter(d => d !== next).map(d => ({ d, add: true }))];
+}
+const swapChoices = (cur, date) => E.blocksFor(st, date).filter(b => b.classId && b.id !== cur.id && b.classId !== cur.classId);
+const joinChoices = (cur, date) => E.joinable(st, date, cur.id);
+
+// The class's lessons still to teach, in order.
+const pendingOf = classId => (E.getClass(st, classId)?.order || []).filter(id => st.lessons[id] && !st.lessons[id].done);
+const whenOf = id => E.plan(st, today()).when[id];
+
+// The menu's rows for one period, in two groups: the lesson (its place in the class's order) and the
+// period (the timetable that day). Both empty when nothing can change (a past class period, say).
+function rsRows(cur, date, l) {
+  const ids = `data-block="${cur.id}" data-date="${date}"`, lid = `data-lesson="${l?.id || ''}"`;
+  const step = s => `data-act="rsStep" data-step="${s}" ${ids} ${lid}`;
+  const lesson = [], period = [], live = date >= today();
+  const name = cur.classId ? E.className(st, cur.classId) : '';
+  const typed = cur.classId ? E.dayPlanFor(st, date, cur.id) : '';
+  const next = cur.classId && live ? E.nextClassDate(st, cur.classId, date) : null;
+  if (cur.classId && live && typed) {
+    if (next) lesson.push(rsRow(`data-act="bumpTyped" ${ids}`, '⏭', `Push to next class (${E.fmtDate(next)})`, `“${typed}” moves there. What comes after it moves one class later.`));
+    lesson.push(rsRow(`data-act="cancelTyped" ${ids}`, '✕', 'Cancel this plan', `“${typed}” is removed and the next ${name} lesson is taught here.`, { danger: 1 }));
+  } else if (cur.classId && live && l) {
+    const q = pendingOf(cur.classId), i = q.indexOf(l.id);
+    const prev = i > 0 ? st.lessons[q[i - 1]] : null, nxt = i >= 0 && i < q.length - 1 ? st.lessons[q[i + 1]] : null;
+    if (next) lesson.push(rsRow(`data-act="moveTo" ${ids} ${lid} data-to="${next}"`, '⏭', `Push to next class (${E.fmtDate(next)})`, `Not today. It and the ${name} lessons after it each move one class later.`));
+    if (next) lesson.push(rsRow(`data-act="lContinue" ${lid}`, '⤵', 'Continue it next class', `It takes two classes: “(continued)” is added for ${E.fmtDate(next)}, and later lessons move one class later.`));
+    if (!cur.oneOff && moveChoices(cur, date).length) lesson.push(rsRow(step('move'), '📅', 'Move to another day', `Pick the day. Later ${name} lessons move along with it.`, { step: 1 }));
+    if (prev) { const w = whenOf(prev.id); lesson.push(rsRow(`data-act="lSwapNear" ${lid} data-with="${prev.id}"`, '⇅', 'Swap with the lesson before', `“${prev.title}” is taught here${w ? `, and this one on ${E.fmtDate(w)}` : ''}.`)); }
+    if (nxt) { const w = whenOf(nxt.id); lesson.push(rsRow(`data-act="lSwapNear" ${lid} data-with="${nxt.id}"`, '⇅', 'Swap with the next lesson', `“${nxt.title}” is taught here${w ? `, and this one on ${E.fmtDate(w)}` : ''}.`)); }
+    if (q.length - i > 2) lesson.push(rsRow(step('pick'), '🔀', 'Teach a different lesson here', `Pick a later ${name} lesson. It comes first; the rest keep their order.`, { step: 1 }));
+    if (!cur.oneOff) lesson.push(rsRow(`data-act="insertExtra" data-lesson="${l.id}"`, '＋', 'Add an extra lesson before this one', 'Review or catch-up. This lesson moves to the next class.'));
+    // What this period would teach instead, worked out on a copy.
+    const sim = structuredClone(st); E.cancelLesson(sim, date, cur.id, l.id);
+    const after = (E.plan(sim, today()).days[date] || []).find(e => e.block.id === cur.id)?.lessonId;
+    lesson.push(rsRow(`data-act="cancelLesson" ${ids} ${lid}`, '✕', 'Skip this lesson', `Not needed${after ? `; “${st.lessons[after].title}” is taught here instead` : ''}. Bring it back any time from Unit plans.`, { danger: 1 }));
+  }
+  if (cur.classId && live) {
+    if (!cur.oneOff && swapChoices(cur, date).length) period.push(rsRow(step('swap'), '⇄', 'Swap times with another class', `Only ${E.fmtDate(date)} changes. Each class keeps its own lesson.`, { step: 1 }));
+    if (joinChoices(cur, date).length) period.push(rsRow(step('join'), '⛓', 'Make it one long period', 'Join it with the period next to it, for a test.', { step: 1 }));
+  }
+  if (!cur.oneOff) period.push(rsRow(step('change'), '🔁', `Change this period for ${E.fmtDate(date)}`, cur.classId ? 'An assembly, trip, prep or another class instead.' : 'Make it a class, prep or something else that day.', { step: 1 }));
+  if (!cur.oneOff && cur.changed) period.push(rsRow(`data-act="ovClear" ${ids}`, '↩', 'Back to the usual timetable', `Undo the change for ${E.fmtDate(date)}.`));
+  if (cur.oneOff) period.push(rsRow(`data-act="oneOffDel" ${ids}`, '✕', cur.joined ? 'Split back into the usual periods' : 'Remove it', cur.joined ? '' : cur.replaces?.length ? 'The usual timetable comes back.' : `It was added for ${E.fmtDate(date)} only.`, { danger: 1 }));
+  return { lesson, period, all: [...lesson, ...period] };
+}
+
+function rescheduleSheet(blockId, date, lessonId, step) {
+  const cur = E.blocksFor(st, date).find(b => b.id === blockId); if (!cur) return closeSheet();
+  const l = st.lessons[lessonId];
+  const ids = `data-block="${cur.id}" data-date="${date}"`, lid = `data-lesson="${lessonId || ''}"`;
+  const dn = st.dayNotes[date]?.[cur.id];
+  const what = cur.classId ? E.className(st, cur.classId) : E.blockName(cur, dn);
+  const typed = cur.classId ? E.dayPlanFor(st, date, cur.id) : '';
+  const titles = { pick: 'Teach which lesson here?', move: 'Move to which day?', swap: 'Swap with which class?', join: 'Join with which period?', change: `What is it on ${E.fmtDate(date)}?` };
+  const head = `<div class="rs-top"><button type="button" class="btn ghost sm" data-act="rsBack" ${ids} ${lid} data-step="${step ? 'menu' : ''}">‹ Back</button></div>
+    <h2>${esc(step ? titles[step] : 'Reschedule')}</h2>
+    <p class="muted rs-sub">${cur.classId ? chip(cur.classId) : ''} ${esc(typed || l?.title || what)} · ${esc(E.fmtDate(date, true))}, ${esc(cur.time)}</p>`;
+  let body = '';
+  if (!step) {
+    const r = rsRows(cur, date, l);
+    body = (r.lesson.length ? `<div class="rs-group">${typed ? 'This plan' : 'This lesson'}</div>${rsList(r.lesson)}` : '')
+      + (r.period.length ? `<div class="rs-group">This period</div>${rsList(r.period)}` : '');
+  } else if (step === 'pick') {
+    const q = pendingOf(cur.classId), i = q.indexOf(l?.id);
+    body = rsList(q.slice(i + 1, i + 11).map(id => { const w = whenOf(id); return rsRow(`data-act="lTeachHere" ${lid} data-with="${id}"`, '📘', st.lessons[id].title, w ? `Now planned for ${E.fmtDate(w)}` : ''); }))
+      + `<p class="small muted">The lesson you pick is taught here. “${esc(l?.title || '')}” and everything after it move one class later.</p>`;
+  }
+  else if (step === 'move') {
+    const name = E.className(st, cur.classId);
+    body = rsList(moveChoices(cur, date).map(c => rsRow(`data-act="moveTo" ${ids} ${lid} data-to="${c.d}"`, '📅', E.fmtDate(c.d, true), c.add ? `No ${name} that day, so a period is added.` : '')))
+      + `<p class="small muted">Later ${esc(name)} lessons move along with it. To push it further, move it again from its new day.</p>`;
+  } else if (step === 'swap') {
+    body = rsList(swapChoices(cur, date).map(b => rsRow(`data-act="swapWith" ${ids} data-with="${b.id}"`, '⇄', `${E.className(st, b.classId)} at ${startOf(b)}`, `${what} moves to ${startOf(b)}; ${E.className(st, b.classId)} to ${startOf(cur)}.`)));
+  } else if (step === 'join') {
+    const nm = b => b.classId ? E.className(st, b.classId) : E.blockName(b, st.dayNotes[date]?.[b.id]);
+    body = rsList(joinChoices(cur, date).map(b => rsRow(`data-act="joinWith" ${ids} data-with="${b.id}"`, '⛓', `${b.time} ${nm(b)}`, '')))
+      + `<p class="small muted">${esc(what)} gets both periods that day only. Open it later to split them again.</p>`;
+  } else if (step === 'change') body = changeForm(cur, date);
+  openSheet(head + body + (step === 'change' ? '' : `<div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`));
+}
+
+// Change one period for one day: a class, Prep, Break or Other (with its name and notes).
+function changeForm(cur, date) {
+  const base = (st.timetable[E.dayKey(st, date)] || []).find(b => b.id === cur.id) || cur;
+  const kind = cur.classId ? '' : E.kindOf(cur), dn = st.dayNotes[date]?.[cur.id] || {};
+  const opt = (v, lab, on) => `<option value="${v}" ${on ? 'selected' : ''}>${esc(lab)}</option>`;
+  return `<select class="input" id="ovSel" data-chg="ovSel" data-block="${cur.id}" data-date="${date}">
+      ${opt('@other', 'Other (assembly, trip, activity)', kind === 'other')}${opt('@prep', 'Prep', kind === 'prep')}
+      ${E.kindOf(base) === 'break' ? opt('@break', 'Break', kind === 'break') : ''}
+      <optgroup label="Classes">${st.classes.map(c => opt(c.id, `${c.subject} ${c.section}`, c.id === cur.classId)).join('')}</optgroup></select>
+    <label class="check" id="ovSwapBox" hidden><input type="checkbox" id="ovSwap" checked> <span></span></label>
+    <div id="ovNoteBox" ${cur.classId ? 'hidden' : ''}>
+      <label class="field">What is it? It shows as the title, like a lesson<input id="ovName" placeholder="Class Celebration" value="${esc(dn.label || '')}"></label>
+      <label class="field">Notes for this day (optional)<textarea id="ovNotes" rows="3" placeholder="Gym, 10:00. Bring the class at 9:55.">${esc(dn.notes || '')}</textarea></label></div>
+    <div class="actions"><button type="button" class="btn" data-act="closeSheet">Cancel</button><button class="btn primary" data-act="ovSave" data-block="${cur.id}" data-date="${date}">Change for ${esc(E.fmtDate(date))}</button></div>`;
+}
 
 // ---------------- typing what a class period does for one day ----------------
 // The first thing in a class period's sheet: one box. Enter saves it for that day only. It shows everywhere,
@@ -991,15 +1098,6 @@ function savePlanType(f) {
   save(msg);
 }
 
-// ---------------- joining two periods into one long one (a test) ----------------
-function joinBox(cur, date) {
-  const nb = E.joinable(st, date, cur.id); if (!nb.length) return '';
-  const nm = b => b.classId ? E.className(st, b.classId) : E.blockName(b, st.dayNotes[date]?.[b.id]);
-  return `<div class="section-title">Make it one long period on ${esc(E.fmtDate(date))}</div>
-    <div class="daypick">${nb.map(b => `<button class="btn sm" data-act="joinWith" data-date="${date}" data-block="${cur.id}" data-with="${b.id}">Join with ${esc(b.time)} ${esc(nm(b))}</button>`).join('')}</div>
-    <p class="small muted">For a long test. ${esc(E.className(st, cur.classId))} gets both periods that day only. Tap it later to split them again.</p>`;
-}
-
 // ---------------- swapping two class periods for one day ----------------
 // The other class period that day a block would swap with if it became class v.
 function swapTarget(date, blockId, v) {
@@ -1008,14 +1106,6 @@ function swapTarget(date, blockId, v) {
   if (!cur?.classId || cur.classId === v) return null;
   return bl.find(b => b.id !== blockId && b.classId === v) || null;
 }
-function swapBox(cur, date) {
-  const others = E.blocksFor(st, date).filter(b => b.classId && b.id !== cur.id && b.classId !== cur.classId);
-  if (!others.length) return '';
-  return `<div class="section-title">Swap times with another class on ${esc(E.fmtDate(date))}</div>
-    <div class="daypick">${others.map(b => `<button class="btn sm" data-act="swapWith" data-date="${date}" data-block="${cur.id}" data-with="${b.id}">${esc(b.time.split(/[–-]/)[0].trim())} ${esc(E.className(st, b.classId))}</button>`).join('')}</div>
-    <p class="small muted">Each class keeps its own lesson, notes and reminders. Only that day changes.</p>`;
-}
-
 // ---------------- Notes: typed straight into the sheet, saved as you go ----------------
 // On a lesson they belong to the lesson (they move with it); on a typed or free period, to that day.
 // They show on the Week view and in supply plans, never on the printed week.
@@ -1048,44 +1138,11 @@ document.addEventListener('input', e => {
 document.addEventListener('focusout', e => { if (e.target.id === 'moreIn') saveNotes(e.target); });
 sheet().addEventListener('close', () => saveNotes($('#moreIn')));
 
-// ---------------- moving a lesson to another day ----------------
-// The class's lessons fill its periods in order. So moving a lesson later frees its period (the lesson
-// goes to the class's next period), and moving it to a day without that class adds a period there.
-function moveBox(cur, date, lessonId) {
-  const name = E.className(st, cur.classId);
-  const next = E.nextClassDate(st, cur.classId, date);
-  const later = E.nextSchoolDays(st, date, 6).filter(d => !next || d <= next);
-  const earlier = []; for (let d = E.addDays(date, -1); d >= today() && earlier.length < 5; d = E.addDays(d, -1)) if (E.blocksFor(st, d).length) earlier.unshift(d);
-  const btn = (d, lab) => `<button class="btn sm" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${lessonId || ''}" data-to="${d}">${esc(lab || E.fmtDate(d))}</button>`;
-  if (!(later.length > 1 || earlier.length)) return '';
-  return `<div class="section-title">Move this lesson to another day</div>
-    <p class="small muted">A day with no ${esc(name)} class gets one added.</p>
-    <div class="daypick">${earlier.map(d => btn(d)).join('')}${later.filter(d => d !== next).map(d => btn(d, `${E.fmtDate(d)} (+ add)`)).join('')}</div>
-    <p class="small muted">Later ${esc(name)} lessons move along with it. To push it further, move it again from its new day.</p>`;
-}
-// ---------------- bump or cancel a planned lesson ----------------
+// ---------------- bump, cancel and move (the Reschedule menu's actions) ----------------
 // Bump: the class doesn't get to it today, so this lesson and every later one move to the class's next period.
 // Cancel: the lesson is dropped for good, and the class's next lesson takes this period.
-function bumpBox(cur, date, l) {
-  if (!cur.classId || date < today()) return '';
-  const name = E.className(st, cur.classId);
-  const next = E.nextClassDate(st, cur.classId, date);
-  const typed = E.dayPlanFor(st, date, cur.id);
-  if (typed) return `<div class="section-title">This plan</div>
-    <div class="actions">
-    ${next ? `<button class="btn primary full" data-act="bumpTyped" data-block="${cur.id}" data-date="${date}">⏭ Bump to next class (${esc(E.fmtDate(next))})</button>` : ''}
-    <button class="btn danger full" data-act="cancelTyped" data-block="${cur.id}" data-date="${date}">✕ Cancel this plan</button></div>
-    <p class="small muted">${next ? `Bump: “${esc(typed)}” moves to the next ${esc(name)} class, and what comes after it moves one class later. ` : ''}Cancel: “${esc(typed)}” is removed and the next ${esc(name)} lesson is taught here.</p>`;
-  if (!l) return '';
-  // What this period would teach instead, worked out on a copy.
-  const sim = structuredClone(st); E.cancelLesson(sim, date, cur.id, l.id);
-  const after = (E.plan(sim, today()).days[date] || []).find(e => e.block.id === cur.id)?.lessonId;
-  return `<div class="section-title">This lesson</div>
-    <div class="actions">
-    ${next ? `<button class="btn primary full" data-act="moveTo" data-block="${cur.id}" data-date="${date}" data-lesson="${l.id}" data-to="${next}">⏭ Bump to next class (${esc(E.fmtDate(next))})</button>` : ''}
-    <button class="btn danger full" data-act="cancelLesson" data-block="${cur.id}" data-date="${date}" data-lesson="${l.id}">✕ Cancel this lesson</button></div>
-    <p class="small muted">${next ? `Bump: “${esc(l.title)}” and the ${esc(name)} lessons after it each move one class later. ` : ''}Cancel: “${esc(l.title)}” is dropped${after ? ` and “${esc(st.lessons[after].title)}” is taught here instead` : ''}. Bring it back any time from Unit plans.</p>`;
-}
+// Move: the class's lessons fill its periods in order. So moving a lesson later frees its period (the lesson
+// goes to the class's next period), and moving it to a day without that class adds a period there.
 function bumpTyped(date, blockId) {
   const t = E.dayPlanFor(st, date, blockId); if (!t) return;
   const to = E.bumpDayPlan(st, date, blockId);
@@ -1138,12 +1195,8 @@ function oneOffSheet(cur, date, lessonId) {
     <p class="muted" style="margin-top:0">${esc(what)}, ${cur.joined ? 'periods joined into one' : 'added'} for this day only.</p>
     ${cur.classId && date >= today() ? planBox(cur, date, l) : ''}
     ${cur.classId ? moreBox(date, cur.id, l?.id, date >= today()) : ''}
-    ${moreOptions(`
-    ${bumpBox(cur, date, l)}
-    ${cur.classId ? `<div class="section-title">Reminders for this class</div>${remindersHtml(date, cur.id, { edit: date >= today(), open: true })}` : ''}
-    ${cur.classId && date >= today() ? joinBox(cur, date) : ''}
-    ${l ? `<div class="actions"><button class="btn full" data-act="editLesson" data-id="${l.id}">Edit this lesson or add links</button></div>` : ''}
-    <div class="actions"><button class="btn danger full" data-act="oneOffDel" data-block="${cur.id}" data-date="${date}">${cur.joined ? 'Split back into the usual periods' : `Remove it${cur.replaces?.length ? ' and put the usual timetable back' : ''}`}</button></div>`, !cur.classId)}
+    ${periodButtons(cur, date, l)}
+    ${cur.classId ? remindersFold(date, cur.id) : ''}
     <div class="actions"><button class="btn full" data-act="closeSheet">Close</button></div>`);
 }
 
@@ -1252,19 +1305,12 @@ function slotSheet(blockId, date) {
     ${base.duty ? `<label class="check"><input type="checkbox" id="snDutyOff" ${dd.off ? 'checked' : ''}> No duty on ${esc(dayShort)} (swapped or cancelled)</label>
     <label class="field">Note (optional)<input id="snDutyNote" value="${esc(dd.note || '')}" placeholder="Swapped with Ms. Kirkby" enterkeyhint="done"></label>`
     : `<label class="field">Duty on ${esc(dayShort)} only (a swap)<input id="snDutyDay" value="${esc(dd.duty || '')}" placeholder="Yard duty" enterkeyhint="done"></label>`}`;
-  const kindChoices = `<select class="input" id="ovSel">
-      <option value="@prep" ${kind === 'prep' ? 'selected' : ''}>Prep</option><option value="@other" ${kind === 'other' ? 'selected' : ''}>Other (assembly, trip, activity)</option>
-      ${E.kindOf(base) === 'break' ? `<option value="@break" ${kind === 'break' ? 'selected' : ''}>Break</option>` : ''}
-      <optgroup label="Classes">${st.classes.map(c => `<option value="${c.id}">${esc(c.subject)} ${esc(c.section)}</option>`).join('')}</optgroup></select>`;
   openSheet(`<h2>${esc(E.fmtDate(date, true))} · ${esc(cur.time)}</h2>
     <p class="muted" style="margin-top:0">${esc(E.blockName(cur, dn))}${cur.changed ? ' (changed for this day)' : ''}</p>
     <form data-form="slotQuick" data-block="${blockId}" data-date="${date}">${kind === 'break' && !base.classId ? duty + daily + weekly : daily + weekly + (base.classId ? '' : duty)}
     <div class="actions"><button class="btn primary">Save</button>
       <button type="button" class="btn" data-act="closeSheet">Cancel</button></div></form>
-    <div class="section-title">Change this block for ${esc(dayShort)} only</div>
-    ${kindChoices}
-    <div class="actions"><button class="btn" data-act="ovSave" data-block="${blockId}" data-date="${date}">Change for this day</button>
-    ${cur.changed ? `<button class="btn" data-act="ovClear" data-block="${blockId}" data-date="${date}">Back to timetable</button>` : ''}</div>`);
+    <div class="actions"><button type="button" class="btn full rs-open" data-act="reschedule" data-block="${blockId}" data-date="${date}" data-lesson="">📅 Reschedule…</button></div>`);
 }
 
 function unitSheet(si) {
@@ -1557,6 +1603,32 @@ const A = {
   remDel: d => { E.removeReminder(st, d.date, d.block, d.id); save('Reminder deleted'); refreshRems(d.date, d.block); },
   mark: d => { const r = E.mark(st, ui.date, d.block, d.lesson, d.r); save(r === 'done' ? 'Done ✓' : r === 'notdone' ? 'Will repeat next class' : 'Cleared'); },
   blockMenu: d => blockMenu(d.block, d.date, d.lesson),
+  reschedule: d => rescheduleSheet(d.block, d.date, d.lesson),
+  rsStep: d => rescheduleSheet(d.block, d.date, d.lesson, d.step),
+  lContinue: d => {
+    const l = st.lessons[d.lesson]; if (!l) return;
+    const c = E.getClass(st, l.classId);
+    const x = E.newLesson(st, c.id, { title: `${l.title} (continued)`, note: l.note, links: l.links, unitId: l.unitId, extra: true }, c.order.indexOf(l.id) + 1);
+    const w = whenOf(x.id);
+    closeSheet(); save(`“${l.title}” takes two classes. It continues ${w ? E.fmtDate(w) : 'next class'}.`);
+  },
+  lSwapNear: d => {
+    const a = st.lessons[d.lesson], b = st.lessons[d.with]; if (!a || !b) return;
+    if (!E.tweakOrder(st, a.classId, { swap: [a.id, b.id] })) return toast('Those two lessons can’t be swapped.');
+    const w = whenOf(a.id);
+    closeSheet(); save(`Swapped. “${b.title}” comes first; “${a.title}” is now ${w ? E.fmtDate(w) : 'later'}.`);
+  },
+  lTeachHere: d => {
+    const a = st.lessons[d.lesson], b = st.lessons[d.with]; if (!a || !b) return;
+    if (!E.tweakOrder(st, a.classId, { move: b.id, before: a.id })) return toast('That lesson can’t be moved.');
+    const w = whenOf(b.id);
+    closeSheet(); save(`“${b.title}” is now ${w ? E.fmtDate(w) : 'next'}. “${a.title}” and the rest follow in order.`);
+  },
+  rsBack: d => {
+    if (d.step) return rescheduleSheet(d.block, d.date, d.lesson);
+    const cur = E.blocksFor(st, d.date).find(b => b.id === d.block);
+    return cur && !cur.classId && !cur.oneOff ? slotSheet(d.block, d.date) : blockMenu(d.block, d.date, d.lesson);
+  },
   moveTo: d => moveTo(d.date, d.block, d.lesson, d.to),
   cancelLesson: d => cancelLesson(d.date, d.block, d.lesson),
   bumpTyped: d => bumpTyped(d.date, d.block),

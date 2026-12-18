@@ -38,6 +38,7 @@ export function defaultState() {
     dayTop: {}, // date -> {note, before, after} : a note for the whole day, and before / after school for that day
     dutyDay: {}, // date -> blockId -> {off, note} (duty swapped or cancelled that day) or {duty} (a duty that day only)
     weekTop: {}, // weekday 1-5 -> {before, after} : before / after school every week on that weekday
+    orderTweaks: {}, // classId -> [{swap:[a,b]} | {move:id, before:id}] : lesson order changes made in the app, kept through Sheet refreshes
     reminders: {}, // date -> {blockId: [{id,text,done}]} : private reminders for one class on one day. Never in supply plans.
     log: {}, // date -> {blockId: {l: lessonId, r: 'done'|'notdone'}}
     anchors: [], // [{id,classId,date,label,lastLessonId,review}]
@@ -467,6 +468,25 @@ export function moveLesson(st, classId, id, newIndex) {
 export function swapLessons(st, classId, a, b) {
   const c = getClass(st, classId); const i = c.order.indexOf(a), j = c.order.indexOf(b);
   if (i < 0 || j < 0) return; c.order[i] = b; c.order[j] = a;
+}
+// Order changes made in the app (swap two lessons, teach one before another). The Sheet owns the order of its
+// lessons and rebuilds it on every refresh, so these are kept and done again after each refresh.
+function doTweak(order, t) {
+  if (t.swap) { const i = order.indexOf(t.swap[0]), j = order.indexOf(t.swap[1]); if (i < 0 || j < 0) return false; [order[i], order[j]] = [order[j], order[i]]; return true; }
+  const i = order.indexOf(t.move); if (i < 0 || order.indexOf(t.before) < 0) return false;
+  order.splice(i, 1); order.splice(order.indexOf(t.before), 0, t.move); return true;
+}
+export function tweakOrder(st, classId, t) {
+  const c = getClass(st, classId); if (!c || !doTweak(c.order, t)) return false;
+  ((st.orderTweaks ||= {})[classId] ||= []).push(t);
+  return true;
+}
+// Do the kept order changes again (after a Sheet refresh). Drops ones whose lessons are gone or all done.
+export function reapplyTweaks(st, classId) {
+  const c = getClass(st, classId), list = st.orderTweaks?.[classId]; if (!c || !list) return;
+  const ids = t => t.swap || [t.move, t.before];
+  st.orderTweaks[classId] = list.filter(t => ids(t).every(id => st.lessons[id]) && !ids(t).every(id => st.lessons[id].done) && doTweak(c.order, t));
+  if (!st.orderTweaks[classId].length) delete st.orderTweaks[classId];
 }
 export function newLesson(st, classId, data, index) {
   const c = getClass(st, classId);
