@@ -1,6 +1,6 @@
 // One school day, laid out for a person: what the supply plan and the day sheet both show.
 // No DOM, no network.
-import * as E from './engine.js?v=40';
+import * as E from './engine.js?v=41';
 
 // Lesson details are free text. Lines that start with a known label ("Prep: …", "Steps:") are pulled out,
 // so the supply plan and day sheet can show materials, the exit ticket and the steps on their own.
@@ -69,6 +69,19 @@ export function supplySnapshot(st, dates, pl) {
         : { time: e.time, kind: e.kind, label: e.name, notes: e.notes.join('\n'), ...(e.duty ? { duty: e.duty } : {}) }),
     })),
   };
+}
+
+// The live link's data: more school days than it shows, so the page moves on to the right day by itself
+// even when the app hasn't been opened for a while.
+export const LIVE_DAYS = 10;
+export function liveSnapshot(st, today, show) {
+  return { ...supplySnapshot(st, E.nextSchoolDays(st, today, Math.max(LIVE_DAYS, show), true)), show };
+}
+// What a live link shows on a date: that day and the ones after it.
+export function liveView(snap, today) {
+  if (!snap?.show) return snap;
+  const days = snap.days.filter(d => d.date >= today).slice(0, snap.show);
+  return { ...snap, days, ended: !days.length };
 }
 
 // Plain text of a supply plan, to paste into an email or the supply request.

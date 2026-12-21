@@ -449,6 +449,27 @@ export function pastDay(st, date) {
   });
 }
 
+// Class periods on recent school days that were never ticked, each with the lesson it most likely was:
+// the class's lessons still to teach, in order. Only periods since the class's last tick count, because
+// after a later tick there's no telling. Returns {date: {blockId: lessonId}}.
+export function missedLessons(st, today, back = 5) {
+  if (!Object.keys(st.log).length) return {}; // hasn't started ticking yet
+  const dates = [];
+  for (let i = 1; i <= 60 && dates.length < back; i++) { const d = addDays(today, -i); if (blocksFor(st, d).length) dates.unshift(d); }
+  const last = {}, queues = {}, out = {};
+  for (const d of Object.keys(st.log)) for (const e of Object.values(st.log[d])) {
+    const c = st.lessons[e.l]?.classId; if (c && d > (last[c] || '')) last[c] = d;
+  }
+  for (const c of st.classes) queues[c.id] = c.order.filter(id => st.lessons[id] && !st.lessons[id].done);
+  for (const d of dates) for (const b of blocksFor(st, d)) {
+    if (!b.classId || d < (last[b.classId] || '') || st.log[d]?.[b.id] || dayPlanFor(st, d, b.id)) continue;
+    const q = queues[b.classId] || [], hold = st.lessons[q[0]]?.startOn;
+    if (!q.length || (hold && hold > d)) continue;
+    (out[d] ||= {})[b.id] = q.shift();
+  }
+  return out;
+}
+
 export function nextSchoolDays(st, from, n, includeFrom = false) {
   const out = []; let d = includeFrom ? from : addDays(from, 1);
   for (let i = 0; i < 120 && out.length < n; i++, d = addDays(d, 1)) if (blocksFor(st, d).length) out.push(d);
@@ -827,4 +848,56 @@ export function sheetRows(st, table, defaultClass) {
     for (const id of ids) (byClass[id] ||= []).push(row);
   }
   return { byClass, problems };
+}
+
+// ---------- two devices ----------
+// The same text for the same content, whatever order the keys were added in.
+function canon(v) {
+  if (Array.isArray(v)) return '[' + v.map(x => canon(x ?? null)).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+  return JSON.stringify(v) ?? 'null';
+}
+// What counts as a change to sync: everything but the save time and when this device last read the Sheet.
+export function contentKey(st) {
+  return canon({ ...st, updatedAt: 0, sheet: { ...st.sheet, lastSync: 0, lastError: '' } });
+}
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const hasIds = a => Array.isArray(a) && a.every(x => isObj(x) && x.id);
+const isIdList = a => Array.isArray(a) && a.every(x => typeof x === 'string');
+function merge(base, win, lose) {
+  const b = canon(base), w = canon(win), l = canon(lose);
+  if (w === l || l === b) return win;
+  if (w === b) return lose;
+  if (isObj(win) && isObj(lose)) {
+    const from = isObj(base) ? base : {}, out = {};
+    for (const k of new Set([...Object.keys(win), ...Object.keys(lose)])) {
+      const v = merge(from[k], win[k], lose[k]);
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  // A list of things with ids (classes, reminders) or of ids (lesson order): the newer list's order, plus what
+  // only the other device added, minus what only the other device removed.
+  const things = hasIds(win) && hasIds(lose);
+  if (things || (isIdList(win) && isIdList(lose))) {
+    const id = x => things ? x.id : x, was = Array.isArray(base) ? base : [];
+    const find = (list, i) => list.find(x => id(x) === i);
+    const out = win.filter(x => find(lose, id(x)) || !find(was, id(x))).map(x => things && find(lose, x.id) ? merge(find(was, x.id), x, find(lose, x.id)) : x);
+    lose.forEach((x, i) => {
+      if (find(win, id(x)) || find(was, id(x))) return;
+      const before = lose.slice(0, i).reverse().find(y => find(out, id(y)));
+      out.splice(before ? out.findIndex(y => id(y) === id(before)) + 1 : 0, 0, x);
+    });
+    return out;
+  }
+  return win;
+}
+// Put together changes made on two devices since they last matched (base). Where both changed the very same
+// thing, the later save wins.
+export function mergeStates(base, a, b) {
+  const [win, lose] = (a.updatedAt || 0) >= (b.updatedAt || 0) ? [a, b] : [b, a];
+  const out = structuredClone(merge(base, win, lose));
+  for (const c of out.classes) c.order = [...new Set(c.order)].filter(id => out.lessons[id]);
+  out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0) + 1;
+  return out;
 }
