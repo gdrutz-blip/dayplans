@@ -1,10 +1,11 @@
-import * as E from './engine.js?v=41';
-import * as S from './sync.js?v=41';
-import { fetchSheet } from './sheets.js?v=41';
-import * as T from './timetable.js?v=41';
-import * as D from './daysheet.js?v=41';
-import * as G from './guides.js?v=41';
-import * as H from './hub.js?v=41';
+import * as E from './engine.js?v=42';
+import * as S from './sync.js?v=42';
+import { fetchSheet } from './sheets.js?v=42';
+import * as T from './timetable.js?v=42';
+import * as D from './daysheet.js?v=42';
+import * as G from './guides.js?v=42';
+import * as H from './hub.js?v=42';
+import { qrSvg } from './qr.js?v=42';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -60,7 +61,10 @@ function save(msg) {
 }
 function undo() {
   if (!undoStack.length) return toast('Nothing to undo');
+  // When the Sheet was last read, and the codes on printed supply plans, aren't changes to take back.
+  const { sheet: { lastSync, lastError }, supply: { prints } } = st;
   st = migrate(JSON.parse(undoStack.pop()));
+  Object.assign(st.sheet, { lastSync, lastError }); if (prints) st.supply.prints = prints;
   st.updatedAt = Date.now();
   saveLocal(); remember();
   closeSheet(); render(); toast('Undone');
@@ -70,7 +74,7 @@ function syncOut() {
   if (S.currentUser()) {
     clearTimeout(pushTimer); syncState = 'saving'; renderHeader();
     pushTimer = setTimeout(syncNow, 800);
-    shareOut();
+    shareOut(); printsOut();
   }
 }
 // Keep the live supply link up to date: after every change, and when the app opens or a new day starts.
@@ -78,6 +82,13 @@ function shareOut() {
   if (!S.currentUser() || !st.supply.live || !st.supply.shareId) return;
   clearTimeout(shareTimer);
   shareTimer = setTimeout(() => S.publishShare(st.supply.shareId, liveSnapshot()).catch(console.error), 2500);
+}
+// Printed supply plans with a QR code: the page behind each code follows the plan until that day starts.
+let printTimer = null;
+function printsOut() {
+  clearTimeout(printTimer);
+  const list = Object.values(st.supply.prints || {}).filter(p => p.dates[0] >= today());
+  if (S.currentUser() && list.length) printTimer = setTimeout(() => list.forEach(p => S.publishShare(p.id, D.supplySnapshot(st, p.dates)).catch(console.error)), 3000);
 }
 
 // ---------------- sync: putting two devices together ----------------
@@ -184,7 +195,8 @@ const otherChip = kindChip('other');
 const titled = k => k === 'prep' || k === 'other';
 const kindTitle = (k, name) => name && name !== E.KINDS[k] ? name : '';
 const otherTitle = name => kindTitle('other', name);
-const chip = cid => { const c = E.getClass(st, cid); return c ? `<span class="chip" style="background:${esc(c.color)}">${esc(c.subject)} ${esc(c.section)}</span>` : ''; };
+const ink = c => esc(E.readableColor(c || '#475467'));
+const chip = cid => { const c = E.getClass(st, cid); return c ? `<span class="chip" style="background:${ink(c.color)}">${esc(c.subject)} ${esc(c.section)}</span>` : ''; };
 // Unit names often come from file names, so show underscores as spaces.
 const niceName = t => String(t || '').replace(/_+/g, ' ').trim();
 const unitTitle = l => niceName(l?.unitId && st.units[l.unitId]?.title);
@@ -246,14 +258,35 @@ function lessonBody(l, key, { showLinks = true, more = '' } = {}) {
 // ---------------- render ----------------
 function render() {
   renderHeader();
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', (b.dataset.group || b.dataset.tab).split(' ').includes(ui.tab)));
+  document.querySelectorAll('#tabs button').forEach(b => {
+    const on = (b.dataset.group || b.dataset.tab).split(' ').includes(ui.tab);
+    b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  const had = document.activeElement?.closest?.('#main [data-act]'), hadKey = had && JSON.stringify(had.dataset);
   const main = $('#main');
   const y = window.scrollY;
   if (ui.tab !== 'hub') document.body.classList.remove('hub-wide');
-  main.innerHTML = planSwitch() + ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup, hub: H.view })[ui.tab]();
-  document.body.classList.toggle('wide', ui.tab === 'ahead' && ui.ahead === 'day');
+  main.innerHTML = ui.supplyPage ? viewSupplyPage() : planSwitch() + ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup, hub: H.view })[ui.tab]();
+  document.body.classList.toggle('wide', ui.tab === 'ahead' && ui.ahead !== 'class');
+  if (ui.supplyPage) fitSupplyPages();
+  keyable(main);
+  // Someone using the keyboard stays on the button they just pressed.
+  if (hadKey) [...main.querySelectorAll('[data-act]')].find(x => JSON.stringify(x.dataset) === hadKey)?.focus({ preventScroll: true });
   window.scrollTo(0, y);
 }
+// Rows and titles that open something when tapped also work with Tab and Enter, and are read out as buttons.
+// A card with its own ⋯ button already has a way in.
+function keyable(root) {
+  for (const el of root.querySelectorAll('div[data-act], b[data-act]')) {
+    if (el.classList.contains('card') || el.parentElement.closest('.card.tap')) continue;
+    const at = el.querySelector('a, button, input, .grip') ? el.querySelector('.wtitle, .slot-name') || el.querySelector('.grow') : el;
+    if (at && !at.hasAttribute('role')) { at.setAttribute('role', 'button'); at.tabIndex = 0; }
+  }
+}
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches?.('div[role="button"], b[role="button"], span[role="button"]')) return;
+  e.preventDefault(); e.target.click();
+});
 // The Plans tab holds three views: this week (opens first), today, and the unit plans.
 function planSwitch() {
   if (!['ahead', 'today', 'plans'].includes(ui.tab)) return '';
@@ -280,6 +313,42 @@ function renderHeader() {
   }
 }
 
+// ---------------- small lines at the top: the Sheet, lessons behind, backup ----------------
+const stamp = ms => { const d = new Date(ms), t = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+  return E.iso(d) === today() ? t : `${E.fmtDate(E.iso(d))}, ${t}`; };
+// When the plans were last read from the Sheet, or what went wrong. The last good plans stay either way.
+function sheetStatus() {
+  const sh = st.sheet; if (!sh.url) return '';
+  const as = sh.lastSync ? ` These are your plans from ${esc(stamp(sh.lastSync)).replace(/\.$/, '')}.` : '';
+  const again = '<button class="btn sm" data-act="sheetSync">Try again</button>';
+  let html;
+  if (sheetBusy) html = '<p class="sheet-line">Checking your Sheet…</p>';
+  else if (navigator.onLine === false) html = `<p class="sheet-line">Offline.${as}</p>`;
+  else if (sh.lastError && !sh.lastError.startsWith(SKIPPED)) html = `<div class="banner bad row"><span class="grow"><b>Your Sheet didn’t load.</b> ${esc(sh.lastError)}${as}</span>${again}</div>`;
+  else html = `${sh.lastError ? `<div class="banner warn">${esc(sh.lastError)}</div>` : ''}<p class="sheet-line">${sh.lastSync ? `Updated ${esc(stamp(sh.lastSync))}` : 'Not read from your Sheet yet'} <button class="btn ghost sm" data-act="sheetSync" aria-label="Update from your Sheet now">↻ Sheet</button></p>`;
+  return `<div id="sheetStat">${html}</div>`;
+}
+const SKIPPED = 'Skipped some rows: ';
+function refreshSheetStatus() { const el = $('#sheetStat'); if (el) el.outerHTML = sheetStatus(); }
+
+// Classes that won't reach a date anchor in time. Tap one for its unit plan.
+function behindBanner(list) {
+  return list.map(({ a, by }) => `<div class="banner bad behind" data-act="plansFor" data-cls="${a.classId}">⚠ <b>${esc(E.className(st, a.classId))}</b> is behind by ${by} class${by === 1 ? '' : 'es'} for ${esc(a.label)} (${esc(E.fmtDate(a.date))}) ›</div>`).join('');
+}
+
+// Signed in, the plan is kept in the account. Without that the ticks are only on this device, so once a month
+// it offers a backup. Kept outside the plan because each device has its own.
+const BACKUP_KEY = 'dayplans.backup';
+let accountKnown = !S.configured(); // false until we know whether someone is signed in
+const backupInfo = () => { try { return JSON.parse(localStorage.getItem(BACKUP_KEY)) || {}; } catch { return {}; } };
+function backupBanner() {
+  if (!accountKnown || S.currentUser() || !Object.keys(st.lessons).length) return '';
+  const { at, later } = backupInfo(), now = Date.now();
+  if (now < (later || 0) || (at && now - at < 30 * 864e5)) return '';
+  return `<div class="banner info"><b>💾 ${at ? `Last backup: ${esc(stamp(at)).replace(/\.$/, '')}.` : 'No backup yet.'}</b> Your ticks and changes are only on this device.
+    <div class="row wrap" style="margin-top:8px"><button class="btn sm" data-act="exportJson">Download backup</button><button class="btn ghost sm" data-act="backupLater">Remind me in a week</button></div></div>`;
+}
+
 // ---------------- Today ----------------
 function anchorBanner(a, s) {
   const cls = s.spare > 0 ? 'ok' : s.spare === 0 ? 'warn' : 'bad';
@@ -303,6 +372,24 @@ function missedBanner() {
     <button class="btn sm" data-act="openDay" data-date="${d}">Tick them</button><button class="btn ghost sm" data-act="missedOk" data-date="${d}" aria-label="Dismiss">✕</button></div>`;
 }
 
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+// "· 14 min left" for the block that's on.
+function nowLeft(entries) {
+  const ph = E.dayPhases(entries.map(e => e.block), nowMin()), i = ph ? ph.indexOf('now') : -1; if (i < 0) return '';
+  const end = E.timeRange(entries[i].block.time)[1] ?? E.timeRange(entries[i + 1]?.block.time)[0];
+  return end !== 9999 ? `· ${end - nowMin()} min left` : '';
+}
+// Each minute: move on when a period starts or ends, unless something is open or being typed.
+let phaseKey = '';
+function tickToday() {
+  if (ui.tab !== 'today' || ui.date !== today() || ui.daySheet || ui.supplyPage) return;
+  const entries = E.blocksFor(st, today()).map(b => ({ block: b }));
+  const key = JSON.stringify(E.dayPhases(entries.map(e => e.block), nowMin()));
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || sheet().open;
+  if (key !== phaseKey && !typing) { phaseKey = key; render(); return; }
+  const el = $('#nowLeft'); if (el) el.textContent = nowLeft(entries);
+}
+
 function viewToday() {
   const t = today(), d = ui.date;
   const hasTimetable = Object.values(st.timetable).some(b => b.length);
@@ -315,6 +402,7 @@ function viewToday() {
   }
   const closed = E.noSchoolLabel(st, d);
   if (closed) return html + `<div class="empty">🌤️ ${esc(closed)}. No lessons.</div>`;
+  html += backupBanner() + sheetStatus();
   html += `<div class="today-tools">
     <button class="btn sm ${ui.daySheet ? 'on' : ''}" data-act="daySheet">${ui.daySheet ? '‹ Back to cards' : '📄 Day sheet'}</button>
     <button class="btn sm" data-act="supplySheet" data-date="${d}">🧑‍🏫 Supply plan</button></div>`;
@@ -339,15 +427,28 @@ function viewToday() {
   if (d < t) { const m = E.missedLessons(st, t)[d] || {}; for (const e of entries) if (m[e.block.id]) Object.assign(e, { lessonId: m[e.block.id], result: undefined, missed: true }); }
   const x = E.dayExtras(st, d), edit = d >= t;
   html += x.note ? `<div class="banner day-note" ${edit ? `data-act="dayExtras" data-date="${d}"` : ''}>📌 ${esc(x.note)}</div>` : '';
-  if (x.before) html += extraCard('Before school', x.before, d, edit);
-  for (const e of entries) html += blockCard(e, d, interactive, d < t);
+  let pastHtml = '';
+  const ph = interactive ? E.dayPhases(entries.map(e => e.block), nowMin()) : null;
+  const before = x.before ? extraCard('Before school', x.before, d, edit) : '';
+  const card = e => blockCard(e, d, interactive, d < t);
+  if (!ph) html += before + entries.map(card).join('');
+  else { // during the day: what's on now, what's next, then the rest. What has passed goes last, in grey.
+    const group = (k, title, lead = '') => { const list = entries.filter((e, i) => ph[i] === k);
+      return list.length || lead ? `<section class="tg tg-${k}"><h2 class="tg-title">${title}</h2>${lead}${list.map(card).join('')}</section>` : ''; };
+    const started = ph.includes('past') || ph.includes('now');
+    html += (started ? '' : before) + group('now', `Now <span id="nowLeft">${nowLeft(entries)}</span>`) + group('next', 'Next') + group('later', 'Later today');
+    if (started) pastHtml = group('past', 'Earlier today', before);
+  }
   if (x.after) html += extraCard('After school', x.after, d, edit);
+  html += pastHtml;
   if (edit) html += `<button class="btn full-w" data-act="dayExtras" data-date="${d}">📌 Note for the day, before or after school</button>`;
   if (d >= t) html += `<button class="btn full-w" data-act="addSheet" data-date="${d}">+ Add a class or change for ${d === t ? 'today' : esc(E.fmtDate(d))}</button>`;
   if (d < t && entries.some(e => e.missed)) html += `<p class="muted small" style="text-align:center">These weren’t ticked that day. If a lesson wasn’t taught, tap Not done and it comes back next class.</p>`;
   if (interactive) {
     const teach = entries.filter(e => e.lessonId);
     const marked = teach.filter(e => e.result).length;
+    const left = teach.length - marked;
+    if (left) html += `<button class="btn full-w" data-act="markAll">✓ Mark ${left === 1 ? 'the last lesson' : left === teach.length ? `all ${left}` : `the other ${left}`} Done</button>`;
     html += `<p class="muted small" style="text-align:center">${marked} of ${teach.length} lessons marked.
       ${marked === teach.length && teach.length ? 'All set for today ✔' : 'Tap Done or Not done at the end of the day.'}<br>
       Not done lessons simply come back next class.</p>`;
@@ -508,7 +609,7 @@ function viewWeekSheet(days) {
       const tm = `<span class="ws-time">${start(e.time)}</span>`;
       if (e.kind === 'class') {
         const what = e.typed ? `<b>${esc(e.typed)}</b>` : e.lesson ? esc(e.lesson.title) : `<span class="muted">${esc(e.empty)}</span>`;
-        return `<div class="ws-row" style="--c:${esc(e.color || '#475467')}">${tm}<div><div class="ws-cls">${esc(e.cls)}</div>${what}</div></div>`;
+        return `<div class="ws-row" style="--c:${ink(e.color)}">${tm}<div><div class="ws-cls">${esc(e.cls)}</div>${what}</div></div>`;
       }
       if (e.duty) return `<div class="ws-row ws-duty">${tm}<div><div class="ws-cls">Duty · ${esc(e.name)}</div><b>${esc(e.duty)}</b></div></div>`;
       if (e.dutyOff) return `<div class="ws-row ws-break">${tm}<div>${esc(e.name)} · <s>${esc(e.dutyOff)}</s> off${e.dutyNote ? `: ${esc(e.dutyNote)}` : ''}</div></div>`;
@@ -519,7 +620,7 @@ function viewWeekSheet(days) {
     const extra = (lab, v) => v ? `<div class="ws-row ws-extra"><span class="ws-time"></span><div><div class="ws-cls">${lab}</div>${esc(v)}</div></div>` : '';
     return `<section class="ws-day">${head}${x.note ? `<div class="ws-note">📌 ${esc(x.note)}</div>` : ''}${pins}${extra('Before school', x.before)}${rows}${extra('After school', x.after)}</section>`;
   };
-  return `<div class="ws-wrap"><div class="weeksheet-page"><div class="ws-title"><b>Week of ${esc(E.fmtDate(days[0]))} to ${esc(E.fmtDate(days[days.length - 1]))}</b><span class="small muted">Printed ${esc(E.fmtDate(t))}</span></div>
+  return `<div class="ws-wrap"><div class="weeksheet-page paper"><div class="ws-title"><b>Week of ${esc(E.fmtDate(days[0]))} to ${esc(E.fmtDate(days[days.length - 1]))}</b><span class="small muted">Printed ${esc(E.fmtDate(t))}</span></div>
     <div class="weeksheet" style="grid-template-columns:repeat(${days.length},minmax(0,1fr))">${days.map(col).join('')}</div></div></div>`;
 }
 
@@ -530,7 +631,8 @@ function viewAhead() {
   const days = ui.weekSheet ? [0, 1, 2, 3, 4].map(i => E.addDays(monday(ui.weekFrom || t), i)) : weekDays();
   if (!days.length) return `<div class="empty">Set up your timetable first.</div>`;
   const span = `${E.fmtDate(days[0])} – ${E.fmtDate(days[days.length - 1])}`;
-  let html = `${ui.weekSheet ? '' : missedBanner()}<div class="weeknav"><button class="btn sm" data-act="weekStep" data-n="-1" aria-label="Earlier days">‹</button>
+  const behind = E.behindAnchors(st, t, pl), late = new Set(behind.map(x => x.a.classId));
+  let html = `${ui.weekSheet ? '' : (ui.ahead === 'grid' ? '' : backupBanner()) + missedBanner() + behindBanner(behind) + sheetStatus()}<div class="weeknav"><button class="btn sm" data-act="weekStep" data-n="-1" aria-label="Earlier days">‹</button>
     <b class="grow" style="text-align:center">${esc(span)}</b>
     ${ui.weekFrom && ui.weekFrom !== t ? '<button class="btn sm" data-act="weekStep" data-n="0">This week</button>' : ''}
     <button class="btn sm" data-act="weekStep" data-n="1" aria-label="Later days">›</button></div>`;
@@ -540,8 +642,10 @@ function viewAhead() {
     <button class="${ui.weekMode === 'monfri' ? 'on' : ''}" data-act="weekMode" data-m="monfri">Mon–Fri</button>
     <span class="chip-gap"></span>
     <button class="${ui.ahead === 'day' ? 'on' : ''}" data-act="aheadMode" data-m="day">By day</button>
+    <button class="${ui.ahead === 'grid' ? 'on' : ''}" data-act="aheadMode" data-m="grid">Grid</button>
     <button class="${ui.ahead === 'class' ? 'on' : ''}" data-act="aheadMode" data-m="class">By subject</button>
     <span class="chip-gap"></span><button data-act="weekSheet">🖨 Print week</button></div>`;
+  if (ui.ahead === 'grid') return html + viewGrid(days, pl, late);
   if (ui.ahead === 'day') {
     html += `<p class="small muted" style="margin:0 4px 8px">Hold <b>⠿</b> and drag a lesson to another day, or onto another class the same day to swap their times. Tap a lesson, then <b>📅 Reschedule</b>, to push, move, swap or cancel it. Tap <b>+ Add</b> for a class that's only on one day. Changed your mind? Tap <b>Undo</b> or press Ctrl+Z.</p><div class="week">`;
     for (const d of days) {
@@ -552,7 +656,7 @@ function viewAhead() {
         <div class="whead"><b class="grow" data-act="openDay" data-date="${d}">${d === t ? 'Today · ' : ''}${esc(E.fmtDate(d))}${st.cycle.on && E.dayKey(st, d) ? ` <span class="muted small">Day ${E.dayKey(st, d)}</span>` : ''}</b>
           ${d >= t ? `<button class="btn ghost sm" data-act="dayExtras" data-date="${d}" aria-label="Note for the day, before or after school">📌</button><button class="btn ghost sm" data-act="addSheet" data-date="${d}">+ Add</button>` : ''}</div>
         ${(() => { const x = E.dayExtras(st, d); return (x.note ? `<div class="wnote" ${d >= t ? `data-act="dayExtras" data-date="${d}"` : ''}>📌 ${esc(x.note)}</div>` : '') + (x.before ? extraRow('Before school', x.before, d, d < t) : ''); })()}
-        ${entries.map(e => weekRow(e, d, t)).join('')}
+        ${entries.map(e => weekRow(e, d, t, late)).join('')}
         ${(() => { const x = E.dayExtras(st, d); return x.after ? extraRow('After school', x.after, d, d < t) : ''; })()}</section>`;
     }
     return html + '</div>';
@@ -570,8 +674,39 @@ function viewAhead() {
   return html;
 }
 
+// The whole week on one screen: a column a day, one small box a period. Tap a box to open the period.
+const SHORT = { language: 'Lang', science: 'Sci', 'phys ed': 'PE', 'drama/dance': 'Dra' };
+// The section only shows where there are two (Science 8A and 8B), so names fit a phone.
+const shortClass = c => (SHORT[c.subject.toLowerCase()] || c.subject.split(/[ /]/)[0].slice(0, 6)) + (st.classes.some(o => o.id !== c.id && o.subject === c.subject) ? ` ${c.section}` : '');
+function viewGrid(days, pl, late) {
+  const t = today();
+  const col = d => {
+    const key = st.cycle.on && E.dayKey(st, d), off = E.noSchoolLabel(st, d) || (!E.blocksFor(st, d).length ? 'No timetable' : '');
+    const [wd, ...md] = E.fmtDate(d).split(', ');
+    const head = `<button class="wg-head" data-act="openDay" data-date="${d}" aria-label="${esc(E.fmtDate(d, true))}"><b>${esc(wd)}${key ? ` · D${key}` : ''}</b><span>${esc(md.join(' '))}</span></button>`;
+    if (off) return `<section class="wg-day">${head}<div class="wg-off">${esc(off)}</div></section>`;
+    const x = E.dayExtras(st, d), past = d < t;
+    const cells = (past ? E.pastDay(st, d) : pl.days[d] || []).map(e => {
+      const b = e.block, c = E.getClass(st, e.classId), l = st.lessons[e.lessonId], k = E.kindOf(b), s = E.timeRange(b.time)[0], time = s === 9999 ? b.time : E.clock(s);
+      const name = c ? shortClass(c) : b.duty ? 'Duty' : E.KINDS[k], blockName = E.blockName(b, st.dayNotes[d]?.[b.id]);
+      const text = c ? e.typed || l?.title || '' : b.duty || (titled(k) ? kindTitle(k, blockName) : '');
+      const flag = c && !past && late.has(c.id);
+      const label = `${time}, ${c ? `${c.subject} ${c.section}` : b.duty ? 'Duty' : blockName}${text ? `, ${text}` : ''}${e.result === 'done' ? ', done' : ''}${flag ? ', behind' : ''}`;
+      const cls = `wg-cell ${c ? '' : `wg-${b.duty ? 'duty' : k}`} ${e.result === 'done' ? 'is-done' : ''}`;
+      const body = `<span class="wg-top"><span class="wg-time">${esc(time)}</span> <b>${esc(c || titled(k) || b.duty ? name : blockName)}</b></span>${text || flag ? `<span class="wg-text">${flag ? '<span class="late-tag">⚠</span> ' : ''}${esc(text)}</span>` : ''}`;
+      const style = c ? `style="--c:${ink(c.color)}"` : '';
+      return past ? `<div class="${cls}" ${style}>${body}</div>`
+        : `<button class="${cls}" ${style} data-act="${c || b.oneOff ? 'blockMenu' : 'slotSheet'}" data-block="${b.id}" data-date="${d}" data-lesson="${e.lessonId || ''}" aria-label="${esc(label)}">${body}</button>`;
+    }).join('');
+    const pins = st.anchors.filter(a => a.date === d).map(a => `<div class="wg-note">📍 ${esc(a.label)}</div>`).join('');
+    return `<section class="wg-day ${d === t ? 'is-today' : ''}">${head}${x.note ? `<div class="wg-note">📌 ${esc(x.note)}</div>` : ''}${pins}${cells}</section>`;
+  };
+  return `<div class="wgrid" style="grid-template-columns:repeat(${days.length},minmax(0,1fr))">${days.map(col).join('')}</div>
+    <p class="small muted">Tap a period to open it, or a day’s name for that day.</p>`;
+}
+
 // One compact row in the Week tab. Class rows can be dragged (by ⠿) or tapped for the move menu.
-function weekRow(e, d, t) {
+function weekRow(e, d, t, late) {
   const b = e.block, past = d < t;
   const s = E.timeRange(b.time)[0];
   const time = s === 9999 ? esc(b.time) : E.clock(s);
@@ -607,9 +742,9 @@ function weekRow(e, d, t) {
   const noteLine = (l && !e.typed && l.note ? `<div class="wnotes wnote-s">${linkify(l.note)}</div>` : '')
     + (notes ? `<div class="wnotes">${linkify(notes)}</div>` : '')
     + (l && !e.typed && l.links?.length ? `<div class="wnotes wlinks">${l.links.map(k => `<a href="${esc(k.url)}" target="_blank" rel="noopener">📎 ${esc(k.label || E.linkLabel(k.url))}</a>`).join(' ')}</div>` : '');
-  return `<div class="wrow cls ${state}" style="--c:${esc(c?.color || '#475467')}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
+  return `<div class="wrow cls ${state}" style="--c:${ink(c?.color)}" ${past ? '' : `data-act="blockMenu" ${where} data-lesson="${e.lessonId || ''}"`}>
     <span class="wtime">${time}</span>
-    <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${noteLine}${remLine}</div>
+    <div class="grow"><div class="wcls">${esc(c ? `${c.subject} ${c.section}` : '')}${!past && late?.has(e.classId) ? ' <span class="late-tag">⚠ behind</span>' : ''}<span class="muted">${tags}</span></div><div class="wtitle">${title}</div>${noteLine}${remLine}</div>
     ${past || e.typed ? '' : `<span class="grip" data-act="grip" ${where} data-lesson="${e.lessonId || ''}" aria-label="Drag to another day">⠿</span>`}</div>`;
 }
 
@@ -624,11 +759,11 @@ function viewPlans() {
     const s = E.anchorStatus(st, a, t, pl);
     html += `<div data-act="editAnchor" data-id="${a.id}" style="cursor:pointer">${s.past ? `<div class="banner info"><b>${esc(E.fmtDate(a.date))} · ${esc(a.label)}</b> (past) · tap to edit or delete</div>` : anchorBanner(a, s)}</div>`;
   }
-  html += `<div class="row wrap" style="margin-bottom:10px">
+  html += sheetStatus() + `<div class="row wrap" style="margin-bottom:10px">
     <button class="btn primary" data-act="import" data-cls="${c.id}">⬇ Import unit</button>
     <button class="btn" data-act="newLesson" data-cls="${c.id}">+ Lesson</button>
     <button class="btn" data-act="newAnchor" data-cls="${c.id}">📍 Date anchor</button>
-    ${st.sheet.url ? '<button class="btn" data-act="sheetSync">↻ Sheet</button>' : ''}</div>`;
+    </div>`;
   if (!c.order.length) return html + `<div class="empty">No lessons yet for ${esc(c.subject)} ${esc(c.section)}.<br>Tap <b>Import unit</b> and paste your lesson list.</div>`;
   const doneCount = c.order.filter(id => st.lessons[id]?.done).length;
   if (doneCount) html += `<button class="btn ghost sm" data-act="showDone">${ui.showDone ? 'Hide' : 'Show'} ${doneCount} done lesson${doneCount === 1 ? '' : 's'}</button>`;
@@ -668,14 +803,14 @@ function viewSetup() {
   let html = `<div class="section-title">Timetable</div>
     <div class="card"><label class="check"><input type="checkbox" data-chg="cycleOn" ${st.cycle.on ? 'checked' : ''}> My school uses a Day 1–${nDays} cycle (not Mon–Fri)</label>
       ${st.cycle.on ? `<div class="row wrap"><span>Today (${esc(E.fmtDate(today()))}) is</span>
-        <select class="input" style="width:auto" data-chg="cycleToday"><option value="">no school</option>${Array.from({ length: nDays }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === todayKey ? 'selected' : ''}>Day ${n}</option>`).join('')}</select></div>
+        <select class="input" style="width:auto" data-chg="cycleToday" aria-label="Today’s day number"><option value="">no school</option>${Array.from({ length: nDays }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === todayKey ? 'selected' : ''}>Day ${n}</option>`).join('')}</select></div>
         <p class="small muted">The cycle moves one day per school day and skips weekends and the no-school days below.</p>` : ''}</div>
     <div class="chips">${Array.from({ length: nDays }, (_, i) => i + 1).map(d => `<button class="${d === wd ? 'on' : ''}" data-act="setupDay" data-d="${d}">${esc(E.dayName(st, d))}</button>`).join('')}</div>
     <div class="card">${blocks.length ? '<p class="small muted" style="margin-top:0">Each block is a class, Prep, Other (assemblies, activities) or a Break. Prep and Other can hold notes.</p>' : '<p class="muted">No blocks yet. Add each period in order, including recess and lunch if you like.</p>'}
     ${blocks.map((b, i) => `<div class="row" style="margin-bottom:8px">
-      <input class="input" style="width:112px" value="${esc(b.time)}" placeholder="8:50" data-chg="blockTime" data-i="${i}">
+      <input class="input" style="width:112px" value="${esc(b.time)}" placeholder="8:50" aria-label="Time" data-chg="blockTime" data-i="${i}">
       <div class="grow">
-        <select class="input" data-chg="blockCls" data-i="${i}">${classOpts(b)}</select>
+        <select class="input" aria-label="Class or kind" data-chg="blockCls" data-i="${i}">${classOpts(b)}</select>
         ${b.classId ? '' : `<input class="input" value="${esc(b.label)}" placeholder="Name (optional): ${namePh[E.kindOf(b)]}" data-chg="blockLabel" data-i="${i}" aria-label="Name">
         <textarea class="input" rows="1" placeholder="Notes for every ${esc(E.dayName(st, wd))} (optional)" data-chg="blockNotes" data-i="${i}" aria-label="Notes">${esc(b.notes || '')}</textarea>
         <input class="input" value="${esc(b.duty || '')}" placeholder="Duty every ${esc(E.dayName(st, wd))} (optional): Yard duty" data-chg="blockDuty" data-i="${i}" aria-label="Duty">`}
@@ -691,8 +826,8 @@ function viewSetup() {
 
     <div class="section-title">No-school days</div>
     <div class="card">${st.noSchool.length ? `<table class="mini">${[...st.noSchool].sort((a, b) => a.date.localeCompare(b.date)).map(n => `<tr><td>${esc(E.fmtDate(n.date))}${n.to ? ' – ' + esc(E.fmtDate(n.to)) : ''}</td><td>${esc(n.label)}</td><td style="text-align:right"><button class="btn ghost sm danger" data-act="delNoSchool" data-date="${n.date}">Remove</button></td></tr>`).join('')}</table>` : '<p class="muted">PA days, holidays and breaks. Lessons skip these days.</p>'}
-      <div class="row wrap" style="margin-top:8px"><input type="date" class="input" style="width:auto" id="nsFrom"><span class="small muted">to</span><input type="date" class="input" style="width:auto" id="nsTo">
-      <input class="input grow" id="nsLabel" placeholder="PA Day, Winter Break…"><button class="btn" data-act="addNoSchool">Add</button></div></div>
+      <div class="row wrap" style="margin-top:8px"><input type="date" class="input" style="width:auto" id="nsFrom" aria-label="First day off"><span class="small muted">to</span><input type="date" class="input" style="width:auto" id="nsTo" aria-label="Last day off">
+      <input class="input grow" id="nsLabel" aria-label="Name" placeholder="PA Day, Winter Break…"><button class="btn" data-act="addNoSchool">Add</button></div></div>
 
     <div class="section-title">Supply teacher plans</div>
     <div class="card"><p class="small muted">Read-only. Shows each block with times, steps, materials, files and your notes. Never put student names or personal info here.</p>
@@ -716,15 +851,15 @@ function viewSetup() {
 
     <div class="section-title">Classes</div>
     <div class="card">${st.classes.map(c => `<div class="row" style="margin-bottom:6px">
-      <input type="color" value="${esc(c.color)}" data-chg="clsColor" data-cls="${c.id}" style="width:40px;height:36px;border:0;background:none">
-      <input class="input grow" value="${esc(c.subject)}" data-chg="clsSubject" data-cls="${c.id}">
-      <input class="input" style="width:70px" value="${esc(c.section)}" data-chg="clsSection" data-cls="${c.id}"></div>`).join('')}
+      <input type="color" value="${esc(c.color)}" data-chg="clsColor" data-cls="${c.id}" aria-label="Colour for ${esc(c.subject)} ${esc(c.section)}" style="width:40px;height:36px;border:0;background:none">
+      <input class="input grow" value="${esc(c.subject)}" aria-label="Subject" data-chg="clsSubject" data-cls="${c.id}">
+      <input class="input" style="width:70px" value="${esc(c.section)}" aria-label="Section" data-chg="clsSection" data-cls="${c.id}"></div>`).join('')}
       <button class="btn sm" data-act="addClass">+ Add class</button></div>
 
     <div class="section-title">Backup</div>
-    <div class="card row wrap"><button class="btn" data-act="exportJson">Download backup</button>
+    <div class="card"><p class="small muted" style="margin-top:0">${backupInfo().at ? `Last backup on this device: ${esc(stamp(backupInfo().at)).replace(/\.$/, '')}.` : 'No backup downloaded on this device yet.'}</p><div class="row wrap"><button class="btn" data-act="exportJson">Download backup</button>
       <label class="btn">Restore backup<input type="file" accept=".json,application/json" hidden data-chg="importJson"></label>
-      <button class="btn danger" data-act="reset">Start over</button></div>
+      <button class="btn danger" data-act="reset">Start over</button></div></div>
 `;
   return html;
 }
@@ -768,7 +903,7 @@ function sheetCard() {
 let sheetBusy = false;
 async function syncSheet({ quiet = false } = {}) {
   if (!st.sheet.url || sheetBusy) return;
-  sheetBusy = true;
+  sheetBusy = true; refreshSheetStatus();
   if (!quiet) toast('Reading your Sheet…');
   try {
     const tabs = await fetchSheet(st.sheet.url, st.sheet.tabs);
@@ -789,14 +924,14 @@ async function syncSheet({ quiet = false } = {}) {
     const reset = lost ? ` ${lost} lesson order change${lost > 1 ? 's' : ''} you made here couldn’t be kept, since those lessons changed in the Sheet.` : '';
     const changed = before !== JSON.stringify([st.classes, st.lessons, st.units]);
     st.sheet.lastSync = Date.now();
-    st.sheet.lastError = problems.length ? 'Skipped some rows: ' + [...new Set(problems)].join('; ') : '';
-    if (changed || !quiet) save(changed ? `Plans updated from your Sheet (${n} lessons).${reset}` : 'Already up to date');
+    st.sheet.lastError = problems.length ? SKIPPED + [...new Set(problems)].join('; ') : '';
+    if (changed || !quiet) save(changed ? `Plans updated from your Sheet (${n} lesson${n === 1 ? '' : 's'}).${reset}` : 'Already up to date');
     else saveLocal();
   } catch (e) {
     st.sheet.lastError = e.message; saveLocal();
     if (!quiet || ui.tab === 'setup') render();
     if (!quiet) toast(e.message); else console.warn(e);
-  } finally { sheetBusy = false; }
+  } finally { sheetBusy = false; refreshSheetStatus(); }
 }
 
 // ---------------- app updates ----------------
@@ -823,7 +958,9 @@ const sheet = () => $('#sheet');
 const typeReady = () => matchMedia('(pointer: fine)').matches;
 function openSheet(html) {
   if (notesDirty) saveNotes($('#moreIn'));
-  $('#sheetBody').innerHTML = html; if (!sheet().open) sheet().showModal();
+  $('#sheetBody').innerHTML = html; keyable($('#sheetBody'));
+  sheet().setAttribute('aria-label', $('#sheetBody h2')?.textContent || 'Options');
+  if (!sheet().open) sheet().showModal();
   if (!typeReady()) { sheet().focus(); return; } // showModal focuses the first box; move it off so no keyboard
   const pt = $('#sheetBody [data-first]') || $('#ptIn') || $('#snName'); if (pt) { pt.focus(); pt.select(); } // ready to type over
 }
@@ -1540,10 +1677,68 @@ function supplySheet(date) {
     <p class="small muted">Weekly duties can live in a Break block's notes (tap + Note on it in Today), so they show up every time. No student names here.</p>
     <div class="actions">
       <button class="btn primary full" data-act="spShare" ${dates.length ? '' : 'disabled'}>Share supply plan link</button>
+      <button class="btn full" data-act="spPage" ${dates.length ? '' : 'disabled'}>🖨 One page a day to print${S.currentUser() ? ', with QR code' : ''}</button>
       <button class="btn" data-act="spCopy" ${dates.length ? '' : 'disabled'}>Copy as text</button>
       <button class="btn" data-act="spOpen" ${dates.length ? '' : 'disabled'}>Open or print</button>
       <button class="btn ghost full" data-act="closeSheet">Done</button>
-    </div>`);
+    </div>
+    <p class="small muted">${S.currentUser() ? 'The QR code opens the full plan with files, and follows your changes until that day starts. Anyone who has the page can open it.' : 'Sign in to sync (Settings) to get a QR code on the printed page.'}</p>`);
+}
+
+// ---------------- the printed supply plan: one page a day ----------------
+// Everything a supply teacher needs at a glance. The QR code opens the full plan (all steps, files).
+async function supplyPage() {
+  const dates = supplyDates(); if (!dates.length) return;
+  const page = ui.supplyPage = { dates, qr: '', busy: !!S.currentUser(), err: '' };
+  closeSheet(); render(); window.scrollTo(0, 0);
+  if (!page.busy) return;
+  try {
+    const prints = { ...(st.supply.prints || {}) }, key = dates.join(',');
+    const p = prints[key] ||= { id: E.uid() + E.uid(), dates };
+    await Promise.race([S.publishShare(p.id, D.supplySnapshot(st, dates)), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 10000))]);
+    st.supply.prints = prints; st.updatedAt = Date.now(); saveLocal(); remember(); syncOut();
+    page.qr = qrSvg(`${location.origin}${location.pathname}?s=${p.id}`);
+  } catch (e) { console.error(e); page.err = 'The QR code couldn’t be made. Check the internet connection and try again, or print without it.'; }
+  page.busy = false;
+  if (ui.supplyPage === page) render();
+}
+// Codes for days more than a week ago stop working: checked each time the app opens signed in.
+async function dropOldPrints() {
+  const old = Object.entries(st.supply.prints || {}).filter(([, p]) => p.dates[p.dates.length - 1] < E.addDays(today(), -7));
+  for (const [k, p] of old) {
+    try { await S.deleteShare(p.id); } catch (e) { console.error(e); continue; } // tried again next time
+    delete st.supply.prints[k]; st.updatedAt = Date.now(); saveLocal(); remember(); syncOut();
+  }
+}
+function viewSupplyPage() {
+  const { dates, qr, busy, err } = ui.supplyPage, snap = D.supplySnapshot(st, dates);
+  const line = (lab, v) => v ? `<div><b>${lab}</b> ${esc(v)}</div>` : '';
+  const row = b => {
+    const time = `<td class="sp1-time">${esc(b.time)}</td>`;
+    if (b.kind !== 'class') return `<tr class="sp1-slot">${time}<td><b>${esc(b.duty ? `Duty: ${b.duty}` : b.label)}</b>${b.duty ? ` (${esc(b.label)})` : ''}${b.notes ? ` · ${esc(b.notes)}` : ''}</td></tr>`;
+    const p = D.lessonParts(b.details), steps = p.steps || p.flow || p.other;
+    return `<tr>${time}<td><div class="sp1-cls" style="--c:${ink(b.color)}">${esc(b.cls)}</div><b>${esc(b.title)}</b>${b.note ? ` · ${esc(b.note)}` : ''}
+      ${line('Materials:', p.prep)}${steps ? `<div class="sp1-steps">${esc(steps)}</div>` : ''}${line('Exit ticket:', p.exit)}${line('Note:', p.note)}${b.more ? `<div class="sp1-steps">${esc(b.more)}</div>` : ''}</td></tr>`;
+  };
+  return `<div class="row noprint" style="margin-bottom:8px"><button class="btn sm" data-act="spPageClose">‹ Back</button><span class="grow small muted">${busy ? 'Making the QR code…' : ''}</span>
+      <button class="btn primary sm" onclick="print()" ${busy ? 'disabled' : ''}>🖨 Print</button></div>
+    ${err ? `<div class="banner bad noprint row"><span class="grow">${esc(err)}</span><button class="btn sm" data-act="spPage">Try again</button></div>` : ''}
+    <div class="ws-wrap">${snap.days.map(d => `<section class="sp1 paper"><header><div class="grow"><h2>Supply plan · Grade 8</h2>
+      <div class="sp1-date">${esc(E.fmtDate(d.date, true))}${d.cycle && d.dayKey ? ` · Day ${esc(d.dayKey)}` : ''}</div>
+      ${d.note ? `<div class="sp1-note"><b>Today:</b> ${esc(d.note)}</div>` : ''}${snap.notes ? `<div class="sp1-note"><b>Every day:</b> ${esc(snap.notes)}</div>` : ''}</div>
+      ${qr ? `<div class="sp1-qr">${qr}<span>Scan for all steps and files</span></div>` : ''}</header>
+      <table>${d.blocks.map(row).join('')}</table><p class="sp1-cut" hidden>${qr ? 'Some text is shortened to fit. Scan the code for all of it.' : 'Some text is shortened to fit this page.'}</p></section>`).join('')}</div>`;
+}
+// Make each day fit one letter page: smaller type first, then fewer lines of steps and notes.
+const FITS = [[13, 0], [12, 0], [11, 0], [11, 8], [10.5, 5], [10, 4], [10, 3], [9.5, 2], [9, 1]];
+function fitSupplyPages() {
+  document.querySelectorAll('.sp1').forEach(p => {
+    for (const [size, lines] of FITS) {
+      p.style.setProperty('--fs', size + 'px'); p.style.setProperty('--lines', lines || 'none');
+      p.querySelector('.sp1-cut').hidden = ![...p.querySelectorAll('.sp1-steps, .sp1-note')].some(x => x.scrollHeight > x.clientHeight + 1);
+      if (p.scrollHeight <= 960) break;
+    }
+  });
 }
 async function supplyUrl(snap) { return `${location.origin}${location.pathname}#supply=${await encodeSnap(snap)}`; }
 function liveUrl() { return `${location.origin}${location.pathname}?s=${st.supply.shareId}`; }
@@ -1608,7 +1803,7 @@ function renderSupply(snap) {
       const p = D.lessonParts(b.details);
       const links = (b.links || []).filter(k => E.safeUrl(k.url));
       const more = p.steps || p.flow || p.goal || p.exit || p.note || p.other || p.key || links.length || b.more;
-      html += `<div class="card"><div class="row"><span class="time">${esc(b.time)}</span><span class="chip" style="background:${esc(b.color || '#475467')}">${esc(b.cls)}</span></div>
+      html += `<div class="card"><div class="row"><span class="time">${esc(b.time)}</span><span class="chip" style="background:${ink(b.color)}">${esc(b.cls)}</span></div>
         <div class="lesson-title">${esc(b.title)}</div>${b.unit ? `<div class="unit-name">${esc(b.unit)}</div>` : ''}
         ${b.note ? `<div class="note">${esc(b.note)}</div>` : ''}
         ${p.prep ? `<div class="sp-mat"><b>Materials:</b> ${esc(p.prep)}</div>` : ''}
@@ -1648,7 +1843,7 @@ function setStart(id, wholeUnit) {
 
 // ---------------- actions ----------------
 const A = {
-  tab: d => { ui.tab = d.tab; ui.weekSheet = false; if (d.tab === 'today') ui.date = weekdayOf(today()); render(); window.scrollTo(0, 0); },
+  tab: d => { ui.tab = d.tab; ui.weekSheet = false; ui.supplyPage = null; if (d.tab === 'today') ui.date = weekdayOf(today()); render(); window.scrollTo(0, 0); },
   day: d => { const n = Number(d.n); ui.date = weekdayOf(E.addDays(ui.date, n), n < 0 ? -1 : 1); render(); },
   goToday: () => { ui.date = weekdayOf(today()); render(); },
   toggle: d => { ui.open.has(d.key) ? ui.open.delete(d.key) : ui.open.add(d.key); renderSupply.snap ? renderSupply(renderSupply.snap) : render(); },
@@ -1659,6 +1854,10 @@ const A = {
   spShare: () => makeSupplyLink(D.supplySnapshot(st, supplyDates())).catch(e => toast('Could not make the link: ' + e.message)),
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
+  spPage: () => supplyPage(),
+  spPageClose: () => { ui.supplyPage = null; render(); window.scrollTo(0, 0); },
+  markAll: () => { const n = E.markAllDone(st, today(), E.plan(st, today()).days[today()] || []); if (n) save(`${n} lesson${n === 1 ? '' : 's'} marked Done ✓`); },
+  backupLater: () => { localStorage.setItem(BACKUP_KEY, JSON.stringify({ ...backupInfo(), later: Date.now() + 7 * 864e5 })); render(); },
   undo: () => undo(),
   missedOk: d => { localStorage.setItem(MISSED_KEY, d.date); render(); },
   dayExtras: d => dayExtrasSheet(d.date),
@@ -1919,6 +2118,7 @@ const A = {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(st, null, 1)], { type: 'application/json' }));
     a.download = `day-plans-backup-${today()}.json`; a.click();
+    localStorage.setItem(BACKUP_KEY, JSON.stringify({ at: Date.now() })); render();
   },
   reset: (d, el) => {
     if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Tap again: erase everything'; return; }
@@ -2133,11 +2333,12 @@ async function start() {
   if (S.configured()) {
     syncState = 'signed-out'; renderHeader();
     S.onUser(async u => {
+      accountKnown = true;
       if (!u) { syncState = 'signed-out'; render(); openSheetSync(); return; }
       syncState = 'syncing'; renderHeader();
       await syncNow();
       S.watch(r => { if (!base || keyOf(migrate(r)) !== keyOf(base.state)) syncNow(); });
-      render(); shareOut(); openSheetSync();
+      render(); shareOut(); dropOldPrints(); openSheetSync();
     }).catch(e => { console.error(e); syncState = 'error'; renderHeader(); openSheetSync(); });
     setTimeout(openSheetSync, 15000); // sign-in is taking very long: don't hold the Sheet back
   } else openSheetSync();
@@ -2150,14 +2351,15 @@ async function start() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOld) reloadWhenFree(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') swReg?.update().catch(() => {}); });
   }
-  window.addEventListener('online', () => { renderHeader(); syncNow(); }); window.addEventListener('offline', () => renderHeader());
+  navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear saved plans when space is short
+  window.addEventListener('online', () => { renderHeader(); refreshSheetStatus(); syncNow(); if (st.sheet.url) syncSheet({ quiet: true }); }); window.addEventListener('offline', () => { renderHeader(); refreshSheetStatus(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    syncNow();
+    syncNow(); tickToday();
     if (st.sheet.url && Date.now() - st.sheet.lastSync > 120000) syncSheet({ quiet: true });
   });
   // Roll over to the new day if the app stays open overnight.
   let last = today();
-  setInterval(() => { if (today() !== last) { if (ui.date === last) ui.date = weekdayOf(today()); last = today(); render(); shareOut(); } }, 60000);
+  setInterval(() => { if (today() !== last) { if (ui.date === last) ui.date = weekdayOf(today()); last = today(); render(); shareOut(); } tickToday(); }, 30000);
 }
 start();

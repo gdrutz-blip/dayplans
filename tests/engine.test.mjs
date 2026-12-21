@@ -196,3 +196,30 @@ test('a live supply link moves on to the right day by itself', () => {
   assert.deepEqual(D.liveView(snap, THU).days.map(d => d.date), [THU]);
   assert.equal(D.liveView(snap, '2027-12-01').ended, true);
 });
+
+test('dayPhases() finds now, next (through the next class) and what has passed', () => {
+  const st = setup();
+  const bl = [...st.timetable[3], { id: 'c1', time: '10:40–11:20', classId: 'c0' }, { id: 'c2', time: '1:50–3:30', classId: 'c1' }];
+  assert.deepEqual(E.dayPhases(bl, 9 * 60 + 50), ['past', 'now', 'next', 'next', 'later']);
+  assert.deepEqual(E.dayPhases(bl, 8 * 60), ['next', 'later', 'later', 'later', 'later']);
+  assert.equal(E.dayPhases(bl, 15 * 60 + 30), null); // the day is over
+  assert.equal(E.dayPhases([{ time: '' }], 600), null);
+});
+
+test('markAllDone() ticks only lessons with no mark', () => {
+  const st = setup();
+  const [a] = addLessons(st, 'c0', ['A']), [b] = addLessons(st, 'c3', ['B']);
+  E.mark(st, WED, 'b1', a, 'notdone');
+  assert.equal(E.markAllDone(st, WED, E.plan(st, WED).days[WED]), 1);
+  assert.equal(st.lessons[a].done, null);
+  assert.equal(st.lessons[b].done, WED);
+});
+
+test('behindAnchors() names a class that runs out of periods', () => {
+  const st = setup();
+  const ids = addLessons(st, 'c0', ['A', 'B', 'C']);
+  st.anchors = [{ id: 'x', classId: 'c0', date: '2026-12-18', label: 'Test', lastLessonId: ids[2], review: 0 }];
+  assert.deepEqual(E.behindAnchors(st, WED, E.plan(st, WED)).map(x => x.by), [1]); // Wed and Thu for three lessons
+  st.anchors[0].lastLessonId = ids[1];
+  assert.deepEqual(E.behindAnchors(st, WED, E.plan(st, WED)), []);
+});

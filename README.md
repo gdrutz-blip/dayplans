@@ -4,12 +4,15 @@ A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught 
 
 The bottom bar has three tabs: **Plans** (opens on **This week**, with **Today** and **Unit plans** across the top), **Assessment** (the locked teacher hub) and **Settings**.
 
-**On your phone:** add it to your home screen (iPhone Safari: Share → Add to Home Screen; Android Chrome: ⋮ → Install app). It opens like an app, and this week, today and your unit plans still show with weak or no Wi-Fi (the app's files are kept on the phone by `sw.js`; your plans were already saved in the browser). Changes sync when you're back online. Updates load the next time you open the app with Wi-Fi (it reloads itself once when a new version arrives). Settings → On your phone shows the **App version** and has **Check for update**. Settings → On your phone has the same steps.
+**On your phone:** add it to your home screen (iPhone Safari: Share → Add to Home Screen; Android Chrome: ⋮ → Install app). It opens like an app, and this week, today and your unit plans still show with weak or no Wi-Fi (the app's files are kept on the phone by `sw.js`; your plans were already saved in the browser). Changes sync when you're back online. Updates load when you open the app with Wi-Fi (it reloads itself once the new version is saved in full). The app follows your device's light or dark setting. Settings → On your phone shows the **App version** and has **Check for update**. Settings → On your phone has the same steps.
 
 - **Today**: each block from your timetable with its next lesson, links and a Done / Not done button. Not done lessons come back next class. Every class moves on its own.
 - **Forgot to tick a day?** A yellow line on This week and Today names the day. Tap **Tick them**: each period shows the lesson it most likely was, with Done and Not done. It looks back 5 school days, and stops at the last day you ticked for that class.
+- **During the day**, Today puts the period that's on first (with the minutes left), then what's next with big link buttons, then the rest. Periods that have passed move to the bottom in grey. **✓ Mark all Done** at the bottom ticks every lesson you haven't marked; Undo takes it back.
 - **Prep, Other and Break blocks**: every block that isn't a class is Prep, Other (assemblies, activities) or a Break. Tap **+ Note** on one in Today for notes on that day only or for every week (Prep starts with every week, Other with that day only). To make a class an assembly for one day, tap its **⋯**, pick **Other**, and give it a name and notes.
 - **Week**: five school days at once (one column each on a laptop, stacked on a phone), with arrows for earlier and later weeks. **By subject** shows the same days class by class.
+- **Grid**: in Week, the whole week on one screen, a column a day. Tap a period to open it.
+- **Behind?** A class that won't reach a date anchor in time shows in red at the top of Week and with ⚠ on its periods.
 - **Move a lesson**: in Week, hold **⠿** and drag a lesson to another day, or tap the lesson and pick a day. Its period becomes free and the lesson goes to that class's next period; every later lesson in the class follows. Drop it on a day without that class and you add a class there for that day.
 - **Tap a period**: on Today, tap anywhere on a class, Prep, Other or Duty card to open its menu (same as ⋯). Links, Add a reminder, Done and Not done still do their own thing. On a computer the first box is ready to type in; on a phone or tablet the keyboard waits until you tap a box.
 - **Bump or cancel a lesson**: tap a class period (⋯ on Today, or the lesson in Week) and open **More options**. **⏭ Bump to next class** moves that lesson to the class's next period, and every later lesson in that class moves one class along. **✕ Cancel this lesson** drops the lesson for good and the next lesson is taught in that period instead. A period with a typed plan (like "Unicorn Problem") gets **Bump** and **✕ Cancel this plan** too: bump moves the typed plan to the next class (a typed plan there moves on one class too); cancel removes it so the next lesson is taught there. Cancelled lessons show as "✕ cancelled" in Unit plans (under Show done lessons); tap one and **Bring back** to put it back in its place. Neither changes your Google Sheet.
@@ -28,6 +31,7 @@ The bottom bar has three tabs: **Plans** (opens on **This week**, with **Today**
 - **Plans**: each class's lesson list with projected dates, date anchors ("Dec 16 unit test") that show whether you're on track and when teaching must stop for review, insert extra lessons, reorder, swap, copy to the other section.
 - **Start on a date**: hold a unit or lesson until a date ("Water Systems starts Jan 4"). Tap the unit name (or a lesson) in Plans, pick the date, and that lesson and everything after it in the class waits, on that class's own periods, skipping PA days and holidays. Earlier lessons stay put, and the same unit in the other section can get the same date.
 - **Supply plan**: tap **🧑‍🏫 Supply plan** in Today (or Settings → Supply teacher plans) for a day, or 2, 3 or 5 school days from it. Add notes for that day (duties, where to be, who to ask). It builds a read-only page with every block, the time, each lesson's materials, steps, exit ticket and files, and your Prep, Other and Break notes. Share it as a link, copy it as text for an email, or print it. It warns you about any class that has no steps yet. No student names or personal info anywhere.
+- **One page for the supply teacher**: in Supply plan, tap **🖨 One page a day to print**. With sync on it has a QR code to the full plan, which follows your changes until that day starts and stops working after about a week. Long steps are shortened to fit the page.
 - **Day sheet**: tap **📄 Day sheet** in Today for one page with the whole day: what to get ready, each block with its lesson, exit ticket and files, anything due this week, and what's next tomorrow. It follows the plan, so it changes when lessons move. Print it if you like paper.
 - **Print the week**: in Week tap **🖨 Print week**, then **🖨 Print**. Monday to Friday prints on one sideways page: each class with its lesson or typed plan, Prep and Other, duties, day notes, before and after school, and unit dates (📍). Use ‹ › to pick another week. Private 📝 reminders stay off it.
 - **Teacher guides**: Plans → **Import a unit** → **Teacher guides** reads your guides as they are, no converting. Choose the Word files (one per lesson, or one unit guide with a lesson table) or paste a guide from Google Docs. Each lesson keeps its goal, success criteria, timed flow, steps, materials, exit ticket and links. Import into a unit you already have (same name, filled in for you) to add the full steps without losing ticks.
@@ -64,7 +68,7 @@ Importing again replaces the blocks, keeps your lessons and ticks, and doesn't a
 2. Tap **Share → General access → Anyone with the link → Viewer**, and copy the link.
 3. In the app: **Settings → Live lesson plans from Google Sheets**, paste the link, and set the tabs to `Math, Language, Science, Phys Ed, Drama`.
 
-From then on the app reads the Sheet each time it opens (or tap **↻ Sheet**). Add, change or reorder rows in the Sheet and the app follows. Your ticks, and extra lessons you insert in the app, are kept.
+From then on the app reads the Sheet each time it opens (or tap **↻ Sheet**; the line beside it says when it last updated). If the Sheet can't be read, a red line says why and your last plans stay. Add, change or reorder rows in the Sheet and the app follows. Your ticks, and extra lessons you insert in the app, are kept.
 
 Sheet columns: **Class** (`Math 8A`, or `Science` for both 8A and 8B), **Unit**, **Lesson**, **Note**, **Instructions**, **Links** (one per line, like `Slides: https://…`). If a lesson's title or unit changes, the app treats it as a new lesson, so retick it if needed.
 
@@ -72,7 +76,7 @@ Anyone with the Sheet link can read it, so keep it to lesson plans only, no stud
 
 ## 4. Sync phone and laptop (optional, free)
 
-Without this step, each device keeps its own ticks. To sync them:
+Without this step, each device keeps its own ticks, and the app reminds you once a month to download a backup. To sync them:
 
 1. Go to <https://console.firebase.google.com> with your **personal** Gmail, **Create a project** (any name, Analytics off).
 2. **Build → Authentication → Get started → Email/Password → Enable**.
