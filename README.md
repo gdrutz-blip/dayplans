@@ -7,6 +7,7 @@ The bottom bar has three tabs: **Plans** (opens on **This week**, with **Today**
 **On your phone:** add it to your home screen (iPhone Safari: Share → Add to Home Screen; Android Chrome: ⋮ → Install app). It opens like an app, and this week, today and your unit plans still show with weak or no Wi-Fi (the app's files are kept on the phone by `sw.js`; your plans were already saved in the browser). Changes sync when you're back online. Updates load the next time you open the app with Wi-Fi (it reloads itself once when a new version arrives). Settings → On your phone shows the **App version** and has **Check for update**. Settings → On your phone has the same steps.
 
 - **Today**: each block from your timetable with its next lesson, links and a Done / Not done button. Not done lessons come back next class. Every class moves on its own.
+- **Forgot to tick a day?** A yellow line on This week and Today names the day. Tap **Tick them**: each period shows the lesson it most likely was, with Done and Not done. It looks back 5 school days, and stops at the last day you ticked for that class.
 - **Prep, Other and Break blocks**: every block that isn't a class is Prep, Other (assemblies, activities) or a Break. Tap **+ Note** on one in Today for notes on that day only or for every week (Prep starts with every week, Other with that day only). To make a class an assembly for one day, tap its **⋯**, pick **Other**, and give it a name and notes.
 - **Week**: five school days at once (one column each on a laptop, stacked on a phone), with arrows for earlier and later weeks. **By subject** shows the same days class by class.
 - **Move a lesson**: in Week, hold **⠿** and drag a lesson to another day, or tap the lesson and pick a day. Its period becomes free and the lesson goes to that class's next period; every later lesson in the class follows. Drop it on a day without that class and you add a class there for that day.
@@ -81,6 +82,8 @@ Without this step, each device keeps its own ticks. To sync them:
 6. **Project settings (⚙) → Your apps → Web (</>)**, register an app, and copy the `firebaseConfig` values into `config.js` in this repository (edit it on GitHub with the pencil icon).
 7. In the app, **Settings → Sync → Create account** on one device, then **Sign in** on the other.
 
+Each device sends only what you changed on it, so an older copy on one device doesn't replace newer work from the other. If you changed the very same thing on both, the later one is kept.
+
 The free Spark plan is far more than one teacher needs.
 
 ## 5. Teacher hub (marks, class lists, quick notes, parents, conferences, end of year)
@@ -130,7 +133,7 @@ Sign-in to Google lasts about an hour; tap **Connect Google** again when it asks
 
 - No student names or personal information go in the planner, the Sheet or supply links. Student names and marks live only in the Teacher hub, locked before they leave your device.
 - The app stores only lesson text and links. Links still need whatever sign-in the file needs.
-- Supply links made without sync carry the plan inside the link itself. With sync on, you can keep one live link that updates itself.
+- Supply links made without sync carry the plan inside the link itself. With sync on, you can keep one live link that updates itself. It holds the next 10 school days and shows them from the day it's opened, so it stays on the right day even if you don't open the app.
 
 ## Checks before a change goes live
 

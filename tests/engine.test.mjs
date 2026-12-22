@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../engine.js';
+import * as D from '../daysheet.js';
 import { parseGuides } from '../guides.js';
 
 const WED = '2026-12-16', THU = '2026-12-17';
@@ -147,4 +148,51 @@ test('cancelLesson() drops one lesson and the next takes its place', () => {
 test('parseGuides() reads lessons from a pasted guide', () => {
   const g = parseGuides('## Lesson 1 - Cell theory\nGoal: know the three parts\n## Lesson 2 - Microscopes\nGoal: focus a slide');
   assert.deepEqual(g.lessons.map(l => l.title.replace(/^L\d+\s*[:.-]?\s*/, '')), ['Cell theory', 'Microscopes']);
+});
+
+test('missedLessons() offers the lessons of days never ticked, in order, and stops at a later tick', () => {
+  const st = setup();
+  const [a, b, c] = addLessons(st, 'c0', ['A', 'B', 'C']);
+  assert.deepEqual(E.missedLessons(st, '2026-12-18'), {}); // nothing ticked yet: not in use
+  E.mark(st, '2026-12-11', 'b6', a, 'done'); // Friday
+  assert.deepEqual(E.missedLessons(st, '2026-12-18'), { [WED]: { b1: b }, [THU]: { b4: c } });
+  E.mark(st, THU, 'b4', b, 'done');
+  assert.deepEqual(E.missedLessons(st, '2026-12-18'), {}); // Wednesday can't be known any more
+});
+
+test('mergeStates() keeps what each device changed', () => {
+  const base = setup();
+  const [a, b, c] = addLessons(base, 'c0', ['A', 'B', 'C']);
+  const phone = structuredClone(base), laptop = structuredClone(base);
+  E.mark(phone, WED, 'b1', a, 'done');
+  const x = E.newLesson(phone, 'c0', { title: 'X' }, 1).id; phone.updatedAt = 20;
+  E.setDayPlan(laptop, THU, 'b5', 'Review cards');
+  E.moveLesson(laptop, 'c0', c, 1); E.addReminder(laptop, THU, 'b4', 'photos'); laptop.updatedAt = 10;
+  for (const m of [E.mergeStates(base, phone, laptop), E.mergeStates(base, laptop, phone)]) {
+    assert.equal(m.lessons[a].done, WED);
+    assert.equal(E.dayPlanFor(m, THU, 'b5'), 'Review cards');
+    assert.equal(E.remindersFor(m, THU, 'b4').length, 1);
+    assert.deepEqual([...E.getClass(m, 'c0').order].sort(), [a, b, c, x].sort());
+  }
+});
+
+test('mergeStates() keeps a deletion, and the later save wins on the same thing', () => {
+  const base = setup();
+  const [a, b] = addLessons(base, 'c0', ['A', 'B']);
+  const one = structuredClone(base), two = structuredClone(base);
+  E.deleteLesson(one, b); one.lessons[a].title = 'Older'; one.updatedAt = 1;
+  two.lessons[a].title = 'Newer'; two.updatedAt = 2;
+  const m = E.mergeStates(base, one, two);
+  assert.equal(m.lessons[b], undefined);
+  assert.deepEqual(E.getClass(m, 'c0').order, [a]);
+  assert.equal(m.lessons[a].title, 'Newer');
+});
+
+test('a live supply link moves on to the right day by itself', () => {
+  const st = setup();
+  addLessons(st, 'c0', ['A', 'B', 'C']);
+  const snap = D.liveSnapshot(st, WED, 1);
+  assert.deepEqual(D.liveView(snap, WED).days.map(d => d.date), [WED]);
+  assert.deepEqual(D.liveView(snap, THU).days.map(d => d.date), [THU]);
+  assert.equal(D.liveView(snap, '2027-12-01').ended, true);
 });

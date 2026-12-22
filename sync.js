@@ -34,15 +34,18 @@ export function currentUser() { return auth?.currentUser || null; }
 
 function stateRef(uidv) { return fb.doc(db, 'users', uidv, 'planner', 'state'); }
 
-export async function pull() {
+// Read what's saved and write the answer in one step, so another device can't save in between.
+// decide(saved state or null) returns the state to save, or null to leave the saved one as it is.
+// Resolves to the state that is saved afterwards. Fails when offline (the app tries again later).
+export async function exchange(decide) {
   const u = currentUser(); if (!u) return null;
-  const s = await fb.getDoc(stateRef(u.uid));
-  return s.exists() ? JSON.parse(s.data().json) : null;
-}
-export async function push(state) {
-  const u = currentUser(); if (!u) return false;
-  await fb.setDoc(stateRef(u.uid), { json: JSON.stringify(state), updatedAt: state.updatedAt });
-  return true;
+  return fb.runTransaction(db, async t => {
+    const s = await t.get(stateRef(u.uid));
+    const saved = s.exists() ? JSON.parse(s.data().json) : null;
+    const out = decide(saved);
+    if (out) t.set(stateRef(u.uid), { json: JSON.stringify(out), updatedAt: out.updatedAt });
+    return out || saved;
+  });
 }
 export function watch(cb) {
   const u = currentUser(); if (!u) return;

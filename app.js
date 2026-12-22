@@ -1,10 +1,10 @@
-import * as E from './engine.js?v=40';
-import * as S from './sync.js?v=40';
-import { fetchSheet } from './sheets.js?v=40';
-import * as T from './timetable.js?v=40';
-import * as D from './daysheet.js?v=40';
-import * as G from './guides.js?v=40';
-import * as H from './hub.js?v=40';
+import * as E from './engine.js?v=41';
+import * as S from './sync.js?v=41';
+import { fetchSheet } from './sheets.js?v=41';
+import * as T from './timetable.js?v=41';
+import * as D from './daysheet.js?v=41';
+import * as G from './guides.js?v=41';
+import * as H from './hub.js?v=41';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -17,11 +17,11 @@ const weekdayOf = (d, dir = 1) => { while ([0, 6].includes(E.weekday(d))) d = E.
 // The app opens on Week, Monday to Friday (his ask, Dec 11).
 const ui = { tab: 'ahead', date: weekdayOf(E.todayISO()), cls: st.classes[0]?.id, showDone: false, ahead: 'day', weekFrom: null, setupDay: 1, open: new Set(), daySheet: false, supplyDays: 1, importMode: 'list', remOpen: null };
 let syncState = 'local';
-let pushTimer = null, shareTimer = null;
+let pushTimer = null, shareTimer = null, retryTimer = null;
 // Undo: the saved state before each change, newest last (Ctrl+Z / Cmd+Z, or Undo on the message).
 const undoStack = [];
 let lastSnap = null, lastKey = null;
-const keyOf = s => JSON.stringify({ ...s, updatedAt: 0 });
+const keyOf = E.contentKey;
 function remember() { lastSnap = JSON.stringify(st); lastKey = keyOf(st); }
 
 // ---------------- storage ----------------
@@ -69,15 +69,68 @@ function undo() {
 function syncOut() {
   if (S.currentUser()) {
     clearTimeout(pushTimer); syncState = 'saving'; renderHeader();
-    pushTimer = setTimeout(async () => {
-      try { await S.push(st); syncState = 'synced'; } catch (e) { console.error(e); syncState = 'error'; }
-      renderHeader();
-    }, 800);
-    if (st.supply.live && st.supply.shareId) {
-      clearTimeout(shareTimer);
-      shareTimer = setTimeout(() => S.publishShare(st.supply.shareId, supplySnapshot()).catch(console.error), 2500);
-    }
+    pushTimer = setTimeout(syncNow, 800);
+    shareOut();
   }
+}
+// Keep the live supply link up to date: after every change, and when the app opens or a new day starts.
+function shareOut() {
+  if (!S.currentUser() || !st.supply.live || !st.supply.shareId) return;
+  clearTimeout(shareTimer);
+  shareTimer = setTimeout(() => S.publishShare(st.supply.shareId, liveSnapshot()).catch(console.error), 2500);
+}
+
+// ---------------- sync: putting two devices together ----------------
+// base: the plan as it was when this device last matched the account. Comparing both sides with it shows what
+// each device changed since, so an older copy opened on one device never replaces newer work from the other.
+const BASE_KEY = 'dayplans.base';
+let base = null; // { uid, state }
+function loadBase(uid) {
+  if (base?.uid === uid) return base.state;
+  try { const b = JSON.parse(localStorage.getItem(BASE_KEY)); if (b?.uid === uid) { base = { uid, state: migrate(b.state) }; return base.state; } } catch (e) { console.warn(e); }
+  return null;
+}
+function saveBase(uid, state) {
+  base = { uid, state: structuredClone(state) };
+  try { localStorage.setItem(BASE_KEY, JSON.stringify(base)); } catch (e) { console.warn(e); localStorage.removeItem(BASE_KEY); }
+}
+// Show a plan that includes the other device's changes. When this device last read the Sheet stays its own.
+function adopt(state) {
+  const { lastSync, lastError } = st.sheet;
+  st = migrate(state); Object.assign(st.sheet, { lastSync, lastError });
+  saveLocal(); remember(); undoStack.length = 0;
+}
+let syncBusy = false, syncAgain = false;
+async function syncNow() {
+  const u = S.currentUser(); if (!u) return;
+  if (syncBusy) { syncAgain = true; return; }
+  syncBusy = true; clearTimeout(retryTimer);
+  try {
+    const was = loadBase(u.uid), sent = structuredClone(st), sentKey = keyOf(sent);
+    const saved = await S.exchange(raw => {
+      if (!raw) return sent;
+      const theirs = migrate(raw), k = keyOf(theirs);
+      if (k === sentKey) return null;
+      if (!was) return sent.updatedAt > theirs.updatedAt ? sent : null; // never matched on this device: the newer one
+      const wasKey = keyOf(was);
+      if (k === wasKey) return sent;
+      return sentKey === wasKey ? null : E.mergeStates(was, sent, theirs);
+    });
+    if (saved && S.currentUser()?.uid === u.uid) {
+      const now = migrate(saved), nowKey = keyOf(now), cur = keyOf(st);
+      saveBase(u.uid, now);
+      if (cur !== sentKey) { // something was changed here while saving: keep it, and save again
+        if (nowKey !== sentKey) { adopt(E.mergeStates(sent, st, now)); render(); }
+        syncAgain = true;
+      } else if (nowKey !== cur) { adopt(now); render(); toast('Updated from your other device'); }
+    }
+    syncState = 'synced';
+  } catch (e) {
+    console.error(e); syncState = 'error';
+    retryTimer = setTimeout(syncNow, 30000);
+  }
+  syncBusy = false; renderHeader();
+  if (syncAgain) { syncAgain = false; syncOut(); }
 }
 function toast(msg, canUndo = false) {
   const t = $('#toast');
@@ -238,6 +291,18 @@ function anchorBanner(a, s) {
     ${s.endBy ? `<br>Instruction must end by <b>${esc(E.fmtDate(s.endBy))}</b>.` : ''}</div>`;
 }
 
+// The earliest recent school day with lessons not ticked (ticking in order keeps the guesses right).
+// ✕ puts it away for that day.
+const MISSED_KEY = 'dayplans.missedOk';
+function missedBanner() {
+  const m = E.missedLessons(st, today()), ok = localStorage.getItem(MISSED_KEY) || '';
+  const d = Object.keys(m).sort().find(x => x > ok);
+  if (!d) return '';
+  const n = Object.keys(m[d]).length;
+  return `<div class="banner warn row"><span class="grow">${esc(E.fmtDate(d))}: ${n} lesson${n === 1 ? '' : 's'} not ticked.</span>
+    <button class="btn sm" data-act="openDay" data-date="${d}">Tick them</button><button class="btn ghost sm" data-act="missedOk" data-date="${d}" aria-label="Dismiss">✕</button></div>`;
+}
+
 function viewToday() {
   const t = today(), d = ui.date;
   const hasTimetable = Object.values(st.timetable).some(b => b.length);
@@ -262,6 +327,7 @@ function viewToday() {
     }
   }
   if (d === t || d === weekdayOf(t)) {
+    html += missedBanner();
     // Teacher hub: only a count, never names, and only while the hub is unlocked on this device.
     const due = H.followUpsDue();
     if (due) html += `<div class="banner info hub-due" data-act="tab" data-tab="hub" data-h="view" data-v="parents" role="button" tabindex="0">📞 ${due} parent follow-up${due > 1 ? 's' : ''} due · open in Assessment ›</div>`;
@@ -269,6 +335,8 @@ function viewToday() {
   const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
   if (!entries.length) return html + `<div class="empty">No blocks on this day's timetable.</div>`;
   const interactive = d === t;
+  // A recent day that wasn't ticked: each period shows the lesson it most likely was, ready to tick.
+  if (d < t) { const m = E.missedLessons(st, t)[d] || {}; for (const e of entries) if (m[e.block.id]) Object.assign(e, { lessonId: m[e.block.id], result: undefined, missed: true }); }
   const x = E.dayExtras(st, d), edit = d >= t;
   html += x.note ? `<div class="banner day-note" ${edit ? `data-act="dayExtras" data-date="${d}"` : ''}>📌 ${esc(x.note)}</div>` : '';
   if (x.before) html += extraCard('Before school', x.before, d, edit);
@@ -276,6 +344,7 @@ function viewToday() {
   if (x.after) html += extraCard('After school', x.after, d, edit);
   if (edit) html += `<button class="btn full-w" data-act="dayExtras" data-date="${d}">📌 Note for the day, before or after school</button>`;
   if (d >= t) html += `<button class="btn full-w" data-act="addSheet" data-date="${d}">+ Add a class or change for ${d === t ? 'today' : esc(E.fmtDate(d))}</button>`;
+  if (d < t && entries.some(e => e.missed)) html += `<p class="muted small" style="text-align:center">These weren’t ticked that day. If a lesson wasn’t taught, tap Not done and it comes back next class.</p>`;
   if (interactive) {
     const teach = entries.filter(e => e.lessonId);
     const marked = teach.filter(e => e.result).length;
@@ -403,8 +472,8 @@ function blockCard(e, date, interactive, past) {
         : `<div class="small muted" style="margin-top:4px">${E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'} <a href="#" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? 'Check my Sheet' : 'Import a unit'}</a></div>`}` : e.waitingFor ? `<div class="lesson-title muted">No lesson planned</div><div class="small muted">📅 ${esc(waitText(e.waitingFor))}.</div>` : `<div class="lesson-title muted">${past ? 'Not recorded' : E.getClass(st, e.classId)?.order.length ? 'No lessons left in this plan.' : 'No lessons added yet.'}</div>
       ${!past ? `<button class="btn sm" data-act="${st.sheet.url ? 'sheetSync' : 'import'}" data-cls="${e.classId}">${st.sheet.url ? '↻ Check my Sheet' : 'Import a unit'}</button>` : ''}`}
     ${remindersHtml(date, b.id, { edit: !past, open: ui.remOpen === `${date}|${b.id}` })}
-    ${past && l ? `<div class="small" style="margin-top:6px">${e.result === 'done' ? '✅ Done' : e.result === 'notdone' ? '↻ Not done (repeated next class)' : ''}</div>` : ''}
-    ${interactive && l ? `<div class="seg">
+    ${past && l && !e.missed ? `<div class="small" style="margin-top:6px">${e.result === 'done' ? '✅ Done' : e.result === 'notdone' ? '↻ Not done (repeated next class)' : ''}</div>` : ''}
+    ${(interactive || e.missed) && l ? `<div class="seg">
       <button class="btn done ${e.result === 'done' ? 'on' : ''}" data-act="mark" data-block="${b.id}" data-lesson="${l.id}" data-r="done">✓ Done</button>
       <button class="btn notdone ${e.result === 'notdone' ? 'on' : ''}" data-act="mark" data-block="${b.id}" data-lesson="${l.id}" data-r="notdone">↻ Not done</button></div>` : ''}
   </div>`;
@@ -461,7 +530,7 @@ function viewAhead() {
   const days = ui.weekSheet ? [0, 1, 2, 3, 4].map(i => E.addDays(monday(ui.weekFrom || t), i)) : weekDays();
   if (!days.length) return `<div class="empty">Set up your timetable first.</div>`;
   const span = `${E.fmtDate(days[0])} – ${E.fmtDate(days[days.length - 1])}`;
-  let html = `<div class="weeknav"><button class="btn sm" data-act="weekStep" data-n="-1" aria-label="Earlier days">‹</button>
+  let html = `${ui.weekSheet ? '' : missedBanner()}<div class="weeknav"><button class="btn sm" data-act="weekStep" data-n="-1" aria-label="Earlier days">‹</button>
     <b class="grow" style="text-align:center">${esc(span)}</b>
     ${ui.weekFrom && ui.weekFrom !== t ? '<button class="btn sm" data-act="weekStep" data-n="0">This week</button>' : ''}
     <button class="btn sm" data-act="weekStep" data-n="1" aria-label="Later days">›</button></div>`;
@@ -1446,6 +1515,7 @@ function onTimetablePaste(ev) {
 function supplySnapshot() {
   return D.supplySnapshot(st, E.nextSchoolDays(st, today(), Number(st.supply.days) || 3, true));
 }
+const liveSnapshot = () => D.liveSnapshot(st, today(), Number(st.supply.days) || 3);
 function supplyDates() {
   return E.nextSchoolDays(st, ui.supplyDate || ui.date, Number(ui.supplyDays) || 1, true);
 }
@@ -1494,7 +1564,7 @@ async function makeSupplyLink(snap) {
   let url;
   if (snap) url = await supplyUrl(snap);
   else if (st.supply.live && st.supply.shareId && S.currentUser()) {
-    await S.publishShare(st.supply.shareId, supplySnapshot());
+    await S.publishShare(st.supply.shareId, liveSnapshot());
     url = liveUrl();
   } else {
     url = await supplyUrl(supplySnapshot());
@@ -1512,6 +1582,7 @@ function renderSupply(snap) {
   const allOpen = !ui.open.has('closed');
   $('#top').innerHTML = `<h1>Supply plan · Grade 8</h1><button data-act="expandAll">${allOpen ? 'Collapse' : 'Expand'}</button><button data-act="supplyCopyText">Copy</button><button onclick="print()">Print</button>`;
   if (!snap) { $('#main').innerHTML = '<div class="empty">This supply plan link is not available. Please ask the teacher for a new one.</div>'; return; }
+  if (snap.ended) { $('#main').innerHTML = '<div class="empty">This supply plan has no more days in it. Please ask the teacher to open the app, which updates this link.</div>'; return; }
   let html = `<p class="small muted">Read-only · prepared ${esc(new Date(snap.made).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' }))} · file links may need a board sign-in</p>`;
   if (snap.notes) html += `<div class="card"><h3>Notes</h3><div class="notes">${esc(snap.notes)}</div></div>`;
   snap.days.forEach((d, di) => {
@@ -1589,6 +1660,7 @@ const A = {
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
   undo: () => undo(),
+  missedOk: d => { localStorage.setItem(MISSED_KEY, d.date); render(); },
   dayExtras: d => dayExtrasSheet(d.date),
   joinWith: d => {
     const bl = E.blocksFor(st, d.date), o = bl.find(b => b.id === d.with), k = bl.find(b => b.id === d.block);
@@ -1913,7 +1985,7 @@ const CHG = {
   supplyLive: (d, el) => {
     st.supply.live = el.checked;
     if (el.checked && !st.supply.shareId) st.supply.shareId = E.uid() + E.uid();
-    if (el.checked) S.publishShare(st.supply.shareId, supplySnapshot()).catch(e => toast(e.message));
+    if (el.checked) S.publishShare(st.supply.shareId, liveSnapshot()).catch(e => toast(e.message));
     else if (st.supply.shareId) { S.deleteShare(st.supply.shareId).catch(console.error); st.supply.shareId = null; }
     save();
   },
@@ -2038,6 +2110,10 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------------- start ----------------
+// The Sheet is read once the account's plan is in, so its lessons are added to the newest plan.
+let sheetOpened = false;
+function openSheetSync() { if (sheetOpened) return; sheetOpened = true; if (st.sheet.url) syncSheet({ quiet: true }); }
+
 async function start() {
   const params = new URLSearchParams(location.search);
   if (location.hash.startsWith('#supply=')) {
@@ -2045,7 +2121,7 @@ async function start() {
     return;
   }
   if (params.get('s')) {
-    try { renderSupply(await S.readShare(params.get('s'))); } catch (e) { console.error(e); renderSupply(null); }
+    try { renderSupply(D.liveView(await S.readShare(params.get('s')), today())); } catch (e) { console.error(e); renderSupply(null); }
     return;
   }
   $('#tabs').hidden = false;
@@ -2057,19 +2133,14 @@ async function start() {
   if (S.configured()) {
     syncState = 'signed-out'; renderHeader();
     S.onUser(async u => {
-      if (!u) { syncState = 'signed-out'; render(); return; }
+      if (!u) { syncState = 'signed-out'; render(); openSheetSync(); return; }
       syncState = 'syncing'; renderHeader();
-      try {
-        const remote = await S.pull();
-        if (remote && remote.updatedAt > st.updatedAt) { st = migrate(remote); saveLocal(); remember(); undoStack.length = 0; }
-        else if (!remote || st.updatedAt > remote.updatedAt) await S.push(st);
-        S.watch(r => { if (r.updatedAt > st.updatedAt) { st = migrate(r); saveLocal(); remember(); undoStack.length = 0; render(); toast('Updated from your other device'); } });
-        syncState = 'synced';
-      } catch (e) { console.error(e); syncState = 'error'; }
-      render();
-    }).catch(e => { console.error(e); syncState = 'error'; renderHeader(); });
-  }
-  if (st.sheet.url) syncSheet({ quiet: true });
+      await syncNow();
+      S.watch(r => { if (!base || keyOf(migrate(r)) !== keyOf(base.state)) syncNow(); });
+      render(); shareOut(); openSheetSync();
+    }).catch(e => { console.error(e); syncState = 'error'; renderHeader(); openSheetSync(); });
+    setTimeout(openSheetSync, 15000); // sign-in is taking very long: don't hold the Sheet back
+  } else openSheetSync();
   // Phone app: keep the app's own files on the device so plans open with weak or no Wi-Fi.
   // It looks for a newer version each time the app is opened or comes back to the front.
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
@@ -2079,12 +2150,14 @@ async function start() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOld) reloadWhenFree(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') swReg?.update().catch(() => {}); });
   }
-  window.addEventListener('online', () => renderHeader()); window.addEventListener('offline', () => renderHeader());
+  window.addEventListener('online', () => { renderHeader(); syncNow(); }); window.addEventListener('offline', () => renderHeader());
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && st.sheet.url && Date.now() - st.sheet.lastSync > 120000) syncSheet({ quiet: true });
+    if (document.visibilityState !== 'visible') return;
+    syncNow();
+    if (st.sheet.url && Date.now() - st.sheet.lastSync > 120000) syncSheet({ quiet: true });
   });
   // Roll over to the new day if the app stays open overnight.
   let last = today();
-  setInterval(() => { if (today() !== last) { if (ui.date === last) ui.date = today(); last = today(); render(); } }, 60000);
+  setInterval(() => { if (today() !== last) { if (ui.date === last) ui.date = weekdayOf(today()); last = today(); render(); shareOut(); } }, 60000);
 }
 start();
