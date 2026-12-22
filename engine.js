@@ -449,6 +449,42 @@ export function pastDay(st, date) {
   });
 }
 
+// Where each of today's blocks is in the day at `now` (minutes after midnight): 'past', 'now', 'next' (what's
+// coming up, through the next class) or 'later'. null when the day is over or the blocks have no times.
+export function dayPhases(blocks, now) {
+  const times = blocks.map(b => timeRange(b.time));
+  if (!times.length || times.some(t => t[0] === 9999)) return null;
+  const ends = times.map(([s, e], i) => e ?? times[i + 1]?.[0] ?? s + 40);
+  if (now >= Math.max(...ends)) return null;
+  let found = false; // the next class
+  return times.map(([s], i) => {
+    if (ends[i] <= now) return 'past';
+    if (s <= now) return 'now';
+    if (found) return 'later';
+    if (blocks[i].classId) found = true;
+    return 'next';
+  });
+}
+// Mark every lesson that has no mark yet as done. entries: plan().days[date]. Returns how many.
+export function markAllDone(st, date, entries) {
+  const open = entries.filter(e => e.lessonId && !e.result);
+  for (const e of open) mark(st, date, e.block.id, e.lessonId, 'done');
+  return open.length;
+}
+// Date anchors a class won't reach in time: [{a, by}], by = how many classes short, soonest first.
+export function behindAnchors(st, today, pl) {
+  return st.anchors.filter(a => a.lastLessonId && a.date >= today).sort((x, y) => x.date.localeCompare(y.date))
+    .map(a => ({ a, by: -anchorStatus(st, a, today, pl).spare })).filter(x => x.by > 0);
+}
+// A class colour dark enough for white text on it (and for text in that colour on white): 4.5 to 1.
+export function readableColor(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex;
+  let rgb = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16));
+  const lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  while (1.05 / (lum(rgb) + 0.05) < 4.5) rgb = rgb.map(v => Math.floor(v * 0.95));
+  return '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
 // Class periods on recent school days that were never ticked, each with the lesson it most likely was:
 // the class's lessons still to teach, in order. Only periods since the class's last tick count, because
 // after a later tick there's no telling. Returns {date: {blockId: lessonId}}.
