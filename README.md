@@ -2,7 +2,7 @@
 
 A free, phone-first day planner for a Grade 8 teacher. Tick off what you taught at the end of the day, and it lines up the next lessons for every class on its own.
 
-The bottom bar has three tabs: **Plans** (opens on **This week**, with **Today** and **Unit plans** across the top), **Assessment** (the locked teacher hub) and **Settings**.
+The bottom bar has two tabs: **Plans** (opens on **This week**, with **Today** and **Unit plans** across the top) and **Settings**. Assessment lives in its own app (Apps Script in the school Sheet, repo `assessment`), so the planner is only plans.
 
 **On your phone:** add it to your home screen (iPhone Safari: Share → Add to Home Screen; Android Chrome: ⋮ → Install app). It opens like an app, and this week, today and your unit plans still show with weak or no Wi-Fi (the app's files are kept on the phone by `sw.js`; your plans were already saved in the browser). Changes sync when you're back online. Updates load when you open the app with Wi-Fi (it reloads itself once the new version is saved in full). The app follows your device's light or dark setting. Settings → On your phone shows the **App version** and has **Check for update**. Settings → On your phone has the same steps.
 
@@ -30,8 +30,9 @@ The bottom bar has three tabs: **Plans** (opens on **This week**, with **Today**
 - **Reminders**: on Today tap **📝 Add a reminder** under a lesson (or tap the lesson in Week) to note things for that class that day, like "hand out class photos". Tick them off with ☐ or delete with ✕. They show on the Week view and the Day sheet, and never go into supply plans or supply links.
 - **Plans**: each class's lesson list with projected dates, date anchors ("Dec 16 unit test") that show whether you're on track and when teaching must stop for review, insert extra lessons, reorder, swap, copy to the other section.
 - **Start on a date**: hold a unit or lesson until a date ("Water Systems starts Jan 4"). Tap the unit name (or a lesson) in Plans, pick the date, and that lesson and everything after it in the class waits, on that class's own periods, skipping PA days and holidays. Earlier lessons stay put, and the same unit in the other section can get the same date.
-- **Supply plan**: tap **🧑‍🏫 Supply plan** in Today (or Settings → Supply teacher plans) for a day, or 2, 3 or 5 school days from it. Add notes for that day (duties, where to be, who to ask). It builds a read-only page with every block, the time, each lesson's materials, steps, exit ticket and files, and your Prep, Other and Break notes. Share it as a link, copy it as text for an email, or print it. It warns you about any class that has no steps yet. No student names or personal info anywhere.
-- **One page for the supply teacher**: in Supply plan, tap **🖨 One page a day to print**. With sync on it has a QR code to the full plan, which follows your changes until that day starts and stops working after about a week. Long steps are shortened to fit the page.
+- **Supply plan**: tap **🧑‍🏫 Supply plan** in Today (or Settings → Supply teacher plans) for a day, or 2, 3 or 5 school days from it. Add notes for that day (duties, where to be, who to ask). It builds a read-only page with every block, the time, each lesson's materials, steps, exit ticket and files, and your Prep, Other and Break notes. Copy it as text for an email, or print it.
+- **📤 Share with supply**: in Supply plan, one button gives you a short link to copy or send in a text or email, and a QR code on screen to scan. With sync on, the link follows your changes until that day starts and stops working about a week after; it's the same link as the QR code on the printed page. Without sync, the link holds the plan as it is now. It warns you about any class that has no steps yet. No student names or personal info anywhere.
+- **One page for the supply teacher**: in Supply plan, tap **🖨 One page a day to print**. With sync on it has a QR code and the short link to the full plan ("Plans can change. Scan for the latest"), which follows your changes until that day starts and stops working after about a week. Long steps are shortened to fit the page.
 - **Day sheet**: tap **📄 Day sheet** in Today for one page with the whole day: what to get ready, each block with its lesson, exit ticket and files, anything due this week, and what's next tomorrow. It follows the plan, so it changes when lessons move. Print it if you like paper.
 - **Print the week**: in Week tap **🖨 Print week**, then **🖨 Print**. Monday to Friday prints on one sideways page: each class with its lesson or typed plan, Prep and Other, duties, day notes, before and after school, and unit dates (📍). Use ‹ › to pick another week. Private 📝 reminders stay off it.
 - **Teacher guides**: Plans → **Import a unit** → **Teacher guides** reads your guides as they are, no converting. Choose the Word files (one per lesson, or one unit guide with a lesson table) or paste a guide from Google Docs. Each lesson keeps its goal, success criteria, timed flow, steps, materials, exit ticket and links. Import into a unit you already have (same name, filled in for you) to add the full steps without losing ticks.
@@ -90,52 +91,13 @@ Each device sends only what you changed on it, so an older copy on one device do
 
 The free Spark plan is far more than one teacher needs.
 
-## 5. Teacher hub (marks, class lists, quick notes, parents, conferences, end of year)
+## 5. Assessment (moved out)
 
-The **📊 Assessment** tab (the teacher hub) is a private space for marks. It needs sync (step 4) and works with the same sign-in. Nothing extra to set up in Firebase: the rules from step 4 already cover it.
-
-1. Open **Assessment**, pick a passphrase (10 characters or more) and type it twice.
-2. Write down or print the **recovery code**. It is the only way back in if you forget the passphrase.
-3. Add your class lists (one name box per student; first name and last initial is plenty).
-4. **Marks → + Add new mark**: pick the subject and class, then how it's marked (score, level, rubric criteria, checklist, comment; mix them). Codes Absent, Excused and Awaiting stay out of the class average. Save a setup as a template to reuse it.
-5. For learning skills, pick the built-in **Learning skills (E, G, S, N)** template. It lists the six skills and marks each one E, G, S or N. Any mark can use that scale by choosing it under **Scale for levels and rubrics**.
-6. **Students** opens a page for each student: profile boxes (strengths, interests, how they learn best, goals), every mark and observation by subject and unit, and **📋 Copy all** (all subjects or one) to paste into your board's Gemini or Claude. **🖨 Print view** prints the same.
-7. **Quick notes** can carry an optional colour tag: Observation (blue), Conversation (green) or Product (orange). Tap a note's tag to change it.
-8. **⬇ Spreadsheet** on Marks (or **Export marks** in ⚙ Hub) downloads a CSV that opens in Sheets or Excel.
-9. **Parents** logs each call, email, meeting or note home: who it was with, who reached out, what it was about and what was said. Add a **Follow up on** date and it shows under **Follow-ups** until you tap **✓ Done**. Follow-ups that are due show as a count on the Parents tab and on Today (a count only, no names, and only while the hub is unlocked). **⬇ contacts (.csv)** downloads a class's log.
-10. **Conferences**: start a round (like "Fall conferences 2026"), then each student gets a page: day and time, Booked / Came / Didn't come / Moved, who came, an "invite for extra time" tick, and notes (what they showed, strengths you named, next steps, what the family said, other notes) with an optional follow-up. The list sorts by time, ‹ › step through students, and you can print the class schedule or download the notes as a CSV.
-11. Each student's page has **Parents and conferences**: a box for who to contact and how, their contact log and conference notes. **📋 Copy all** leaves these out unless you tick **Include parent contacts and conference notes** (the who-to-contact box is never copied).
-12. **👀 Who haven't I seen lately?** on Students lists the class's students with no observation in the last week or two (any subject or one), counting quick notes and your Observation Tracker when Google is connected. It shows only when you tap it, and **+ Note** opens Quick notes with that student picked.
-13. **End of year** (⚙ Hub): pick a class, **⬇ Everything** downloads one spreadsheet with every mark, note, observation, parent contact, conference note and profile, by student and date. After that download, **Clear out** opens: type the class name to remove those students and everything about them from the hub. Your Google Sheets aren't touched, and older locked backups still hold them until they age out.
-
-How it's kept safe:
-
-- Everything in the hub is locked (AES-256) on your device with a key made from your passphrase before it syncs. Firebase only ever stores scrambled text.
-- Each device asks for the passphrase once, then stays unlocked until you press **🔒 Lock** or sign out.
-- Hub data never goes into supply plans, day sheets or the planner's own data.
-- **⚙ Hub** has a locked backup download, passphrase change and a new recovery code. Drive backups (step 6) are the same locked file.
-
-## 6. Connect your Google sheets (optional, once)
-
-With this, the hub shows your **Observation Tracker** and **Assessment** sheets beside hub marks, writes each new hub mark into the Assessment sheet as new columns at the end of the subject's tab, and saves a locked backup to your Drive once a day. Sheet data is read fresh each visit and kept in memory only: it is never synced or stored by the hub.
-
-Google needs a "client ID" for the site. You make it once, free, in your **personal** Google account:
-
-1. Go to **console.cloud.google.com**, signed in to your personal account. Top bar → project picker → **New project**, name it `Day Plans Hub` → **Create**, then select it.
-2. **APIs & Services → Library**: search **Google Sheets API** → **Enable**. Back to Library: **Google Drive API** → **Enable**.
-3. **APIs & Services → OAuth consent screen** (may be called **Google Auth Platform**) → **Get started**. App name `Day Plans Hub`, your email for support and contact, Audience **External** → **Create**.
-4. Under **Audience** (or **Test users**), **Add users** → your own Gmail address → **Save**. Leave it in **Testing**.
-5. Under **Data access** (or **Scopes**) → **Add or remove scopes** → tick `.../auth/spreadsheets` and `.../auth/drive.file` → **Update** → **Save**.
-6. **Clients** (or **Credentials → Create credentials → OAuth client ID**) → type **Web application**, name `Day Plans`. Under **Authorized JavaScript origins** add `https://gdrutz-blip.github.io` (no slash at the end). No redirect URIs needed. **Create**, then copy the **Client ID** (it ends in `.apps.googleusercontent.com`).
-7. In the planner: **📊 Assessment → ⚙ Hub → Google**. Paste the client ID, paste the full links to your Observation Tracker and Assessment sheets, choose the two ticks, **Save**, then **Connect Google**.
-8. Google will say **"Google hasn't verified this app"**. That's expected for your own test app: **Continue**, then allow access to Sheets and to files this app makes in Drive.
-9. Check the **subject → tab** list (for example Phys Ed → Gym) and fix any pairing that's wrong. Names that don't match a hub student show under **names in your sheets to match** (on Students): pick who it is, or **Not one of mine**.
-
-Sign-in to Google lasts about an hour; tap **Connect Google** again when it asks. Marks made while disconnected wait and are written the next time you connect. Google only lets the hub touch the sheets you open with it and the backup files it makes itself (Drive access is limited to files this app creates).
+The planner used to have an **Assessment** tab (the locked teacher hub). It was taken out in v43, since assessment now lives in its own app. Anything the hub saved in Firebase (`users/{uid}/hub`, `users/{uid}/hubmeta`) was left as it was, and the old code is in this repository's history (before v43).
 
 ## Privacy
 
-- No student names or personal information go in the planner, the Sheet or supply links. Student names and marks live only in the Teacher hub, locked before they leave your device.
+- No student names or personal information go in the planner, the Sheet or supply links. Student names and marks live in the separate assessment app, not here.
 - The app stores only lesson text and links. Links still need whatever sign-in the file needs.
 - Supply links made without sync carry the plan inside the link itself. With sync on, you can keep one live link that updates itself. It holds the next 10 school days and shows them from the day it's opened, so it stays on the right day even if you don't open the app.
 

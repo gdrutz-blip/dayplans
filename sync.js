@@ -29,7 +29,7 @@ export async function onUser(cb) {
 export async function signIn(email, pw) { await load(); return fb.signInWithEmailAndPassword(auth, email, pw); }
 export async function signUp(email, pw) { await load(); return fb.createUserWithEmailAndPassword(auth, email, pw); }
 export async function resetPw(email) { await load(); return fb.sendPasswordResetEmail(auth, email); }
-export async function signOut() { await load(); if (unsub) unsub(); unsub = null; hubUnwatch(); return fb.signOut(auth); }
+export async function signOut() { await load(); if (unsub) unsub(); unsub = null; return fb.signOut(auth); }
 export function currentUser() { return auth?.currentUser || null; }
 
 function stateRef(uidv) { return fb.doc(db, 'users', uidv, 'planner', 'state'); }
@@ -69,41 +69,3 @@ export async function deleteShare(shareId) {
   await load();
   await fb.deleteDoc(fb.doc(db, 'shares', shareId));
 }
-
-// ---------------- Teacher hub ----------------
-// Each hub entry is its own document, locked on the device before it is sent, so Firestore only ever holds scrambled text.
-//   users/{uid}/hub/{id}      -> { c, iv, del, at }  (c and iv: the locked entry; at: server time, used to pick up changes)
-//   users/{uid}/hubmeta/ring  -> { json }            (the hub key, itself locked by your passphrase and your recovery code)
-// Both sit under users/{uid}, so the rules above already keep them yours alone. Supply links never read them.
-let hubUnsub = null;
-function ringRef(u) { return fb.doc(db, 'users', u, 'hubmeta', 'ring'); }
-export async function hubGetRing() {
-  await load(); const u = currentUser(); if (!u) return null;
-  const s = await fb.getDoc(ringRef(u.uid));
-  return s.exists() ? JSON.parse(s.data().json) : null;
-}
-export async function hubSetRing(ring) {
-  await load(); const u = currentUser(); if (!u) throw new Error('Sign in first.');
-  await fb.setDoc(ringRef(u.uid), { json: JSON.stringify(ring), updatedAt: Date.now() });
-}
-export async function hubPut(id, rec) {
-  await load(); const u = currentUser(); if (!u) throw new Error('Sign in first.');
-  await fb.setDoc(fb.doc(db, 'users', u.uid, 'hub', id),
-    { c: rec.c || '', iv: rec.iv || '', del: !!rec.del, at: fb.serverTimestamp() });
-}
-// Calls cb([{ id, c, iv, del, at }]) with every entry changed after sinceMs (server time), now and as changes come in.
-export async function hubWatch(sinceMs, cb, onErr) {
-  await load(); const u = currentUser(); if (!u) return;
-  hubUnwatch();
-  const q = fb.query(fb.collection(db, 'users', u.uid, 'hub'), fb.where('at', '>', fb.Timestamp.fromMillis(sinceMs || 0)));
-  hubUnsub = fb.onSnapshot(q, snap => {
-    const out = [];
-    snap.docChanges().forEach(ch => {
-      if (ch.type === 'removed' || ch.doc.metadata.hasPendingWrites) return;
-      const x = ch.doc.data();
-      out.push({ id: ch.doc.id, c: x.c, iv: x.iv, del: !!x.del, at: x.at?.toMillis ? x.at.toMillis() : 0 });
-    });
-    if (out.length) cb(out);
-  }, e => onErr && onErr(e));
-}
-export function hubUnwatch() { if (hubUnsub) hubUnsub(); hubUnsub = null; }
