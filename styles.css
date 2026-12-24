@@ -267,84 +267,6 @@ tr.ds-break td { color: var(--muted); }
   .ws-row, .ws-head, .ws-note, .ws-pin { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
-/* Teacher hub */
-@media (min-width: 900px) { body.hub-wide main { max-width: 1280px; } }
-.hub-tabs { margin-bottom: 4px; }
-.hub-bar { margin: 2px 0 10px; }
-.hub-mini { padding: 0; }
-.hub-mini button { padding: 4px 10px; font-size: 13px; }
-.hub-code { font: 600 22px/1.4 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; background: var(--soft);
-  border: 1px dashed var(--field); border-radius: 10px; padding: 12px; margin: 10px 0; text-align: center; word-break: break-all; user-select: all; }
-.hub-name { margin-bottom: 6px; }
-.hub-name .input { margin-top: 0; }
-label.field.sub { margin: 0 0 10px 28px; }
-.input.inl { display: inline-block; width: 90px; margin: 0 0 0 6px; padding: 4px 8px; }
-.hub-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px; }
-table.hub-grid { border-collapse: separate; border-spacing: 0; font-size: 14px; min-width: 100%; }
-table.hub-grid th, table.hub-grid td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }
-table.hub-grid th { background: var(--soft); font-weight: 600; font-size: 13px; position: sticky; top: 0; z-index: 1; }
-table.hub-grid .sticky { position: sticky; left: 0; background: var(--card); z-index: 2; max-width: 150px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
-table.hub-grid th.sticky { background: var(--soft); z-index: 3; }
-table.hub-grid tr.grp td { background: var(--tint); font-weight: 600; font-size: 13px; }
-table.hub-grid td.wide, table.hub-grid th.wide { min-width: 220px; }
-table.hub-grid td.wide .hub-in { width: 100%; }
-table.hub-grid td.ctr { text-align: center; }
-table.hub-grid td.na { background: var(--soft); }
-.hub-in { padding: 6px; border: 1px solid var(--field); border-radius: 8px; background: var(--card); font-size: 16px; }
-.hub-in.num { width: 76px; }
-.hub-in:disabled { background: var(--soft); color: var(--muted); }
-.hub-chk { width: 22px; height: 22px; }
-.pctv { margin-left: 4px; }
-.nowrap { white-space: nowrap; }
-tr.coded td { background: var(--soft); }
-tr.code-ABS td.sticky, td.code-ABS { color: var(--badt); }
-tr.code-AWT td.sticky, td.code-AWT { color: var(--warnt); }
-tr.code-EXC td.sticky, td.code-EXC { color: var(--muted); }
-.code-tag { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
-.code-tag.code-ABS { background: var(--badbg); color: var(--badt); }
-.code-tag.code-AWT { background: var(--warnbg); color: var(--warnt); }
-.hub-follow summary { cursor: pointer; }
-.hub-follow .list { margin: 8px 0 0; }
-.hub-overview a { text-decoration: none; }
-/* Teacher hub, phase 2: student page, colour tags, sheet columns */
-.ocp { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
-.ocp-blue { background: var(--tint); color: var(--tintt); }
-.ocp-green { background: var(--okbg); color: var(--okt2); }
-.ocp-orange { background: var(--warnbg); color: var(--warnt2); }
-.ocp-none { background: var(--soft); color: var(--muted); font-weight: 400; }
-.ocp-btn { background: none; border: 0; padding: 0; cursor: pointer; }
-.ocp-pick { padding: 4px 0 0; }
-.ocp-opt { display: inline-flex; align-items: center; gap: 4px; border-radius: 14px; padding: 4px 10px; font-size: 14px; background: var(--soft); margin: 0 6px 6px 0; }
-.src { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 10px; padding: 1px 8px; background: var(--soft); color: var(--ink2); }
-.tl { display: flex; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 15px; }
-.tl .when { min-width: 82px; font-size: 13px; color: var(--muted); }
-.tl.mark b { color: var(--tintt); }
-table.hub-grid th.sheet, table.hub-grid td.sheet { background: var(--soft); color: var(--ink2); }
-.hub-g { padding-top: 10px; padding-bottom: 10px; }
-.hub-match { border-top: 1px solid var(--line); padding: 6px 0; }
-.hub-match select { max-width: 220px; }
-/* Hub quick entry */
-.hub-quick { padding: 10px 12px; }
-.hub-quick .input { font-size: 18px; }
-.hub-quick-out { min-height: 2.6em; margin-top: 6px; }
-.hub-quick .warn { color: var(--badt); }
-table.hub-grid tr.flash td { animation: hubflash 1.2s ease-out; }
-@keyframes hubflash { from { background: #fff4b8; } to { background: transparent; } }
-/* Teacher hub, phase 3: parent contacts and conferences */
-.hub-pf h3 { margin-bottom: 4px; }
-.pf-row { border-top: 1px solid var(--line); padding: 8px 0; align-items: flex-start; }
-.pf-row .when { min-width: 92px; }
-.pf-row.late .when { color: var(--badt); font-weight: 600; }
-.pf-row.due .when { color: var(--warnt2); font-weight: 600; }
-.pf-open { color: var(--warnt2); }
-.hub-talk { background: var(--soft); }
-.hub-due { cursor: pointer; }
-
-/* Hub phase 4 */
-.hub-unseen .chips select { margin-left: 6px; }
-.hub-eoy details { margin-top: 8px; }
-.hub-eoy form { margin-top: 6px; }
-
 /* Plans tab: This week / Today / Unit plans, as one segmented switch */
 .plan-switch { display: flex; gap: 3px; max-width: 520px; margin: 0 0 10px; padding: 3px; background: var(--track); border-radius: 12px; }
 .plan-switch button { flex: 1; min-width: 0; border: 0; background: none; border-radius: 9px; padding: 7px 4px; font-size: 14px;
@@ -439,6 +361,11 @@ button.wg-cell { cursor: pointer; }
 .sp1-note, .sp1-steps { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, none); overflow: hidden; }
 .sp1-qr { flex: none; width: 130px; text-align: center; font-size: 11px; line-height: 1.2; }
 .sp1-qr svg { display: block; width: 130px; height: 130px; }
+.sp1-qr .sp1-url { display: block; margin-top: 3px; font-size: 8px; word-break: break-all; color: #333; }
+/* Share with supply: the QR code on screen, big enough to scan from across a desk */
+.share-qr { text-align: center; margin: 6px 0 10px; font-size: 13px; color: var(--muted); }
+.share-qr svg { display: block; width: 220px; height: 220px; max-width: 70vw; max-height: 70vw; margin: 0 auto 4px; border-radius: 6px; }
+#shareUrl { font-size: 14px; }
 .sp1 table { width: 100%; border-collapse: collapse; }
 .sp1 td { border-top: 1px solid var(--field); padding: 4px; vertical-align: top; }
 .sp1-time { width: 92px; }

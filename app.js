@@ -1,11 +1,10 @@
-import * as E from './engine.js?v=42';
-import * as S from './sync.js?v=42';
-import { fetchSheet } from './sheets.js?v=42';
-import * as T from './timetable.js?v=42';
-import * as D from './daysheet.js?v=42';
-import * as G from './guides.js?v=42';
-import * as H from './hub.js?v=42';
-import { qrSvg } from './qr.js?v=42';
+import * as E from './engine.js?v=43';
+import * as S from './sync.js?v=43';
+import { fetchSheet } from './sheets.js?v=43';
+import * as T from './timetable.js?v=43';
+import * as D from './daysheet.js?v=43';
+import * as G from './guides.js?v=43';
+import { qrSvg } from './qr.js?v=43';
 
 const LS_KEY = 'dayplans.v1';
 const EARLIER = '2000-01-01'; // "done before I started using the app"
@@ -265,8 +264,7 @@ function render() {
   const had = document.activeElement?.closest?.('#main [data-act]'), hadKey = had && JSON.stringify(had.dataset);
   const main = $('#main');
   const y = window.scrollY;
-  if (ui.tab !== 'hub') document.body.classList.remove('hub-wide');
-  main.innerHTML = ui.supplyPage ? viewSupplyPage() : planSwitch() + ({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup, hub: H.view })[ui.tab]();
+  main.innerHTML = ui.supplyPage ? viewSupplyPage() : planSwitch() + (({ today: viewToday, ahead: viewAhead, plans: viewPlans, setup: viewSetup })[ui.tab] || viewAhead)();
   document.body.classList.toggle('wide', ui.tab === 'ahead' && ui.ahead !== 'class');
   if (ui.supplyPage) fitSupplyPages();
   keyable(main);
@@ -305,8 +303,6 @@ function renderHeader() {
       <h1>${isToday ? 'Today · ' : ''}${esc(E.fmtDate(ui.date))}${st.cycle.on && E.dayKey(st, ui.date) ? ` · Day ${E.dayKey(st, ui.date)}` : ''}</h1>
       ${ui.date === weekdayOf(today()) ? '' : '<button data-act="goToday">Today</button>'}
       <button data-act="day" data-n="1" aria-label="Next day">›</button>`;
-  } else if (ui.tab === 'hub') {
-    h.innerHTML = `<h1>${esc(H.title())}</h1>${H.headerExtra()}`;
   } else {
     const title = { ahead: 'This week', plans: 'Unit plans', setup: 'Settings' }[ui.tab];
     h.innerHTML = `<h1>${title}</h1><span class="sync">${syncLabel()}</span>`;
@@ -416,9 +412,6 @@ function viewToday() {
   }
   if (d === t || d === weekdayOf(t)) {
     html += missedBanner();
-    // Teacher hub: only a count, never names, and only while the hub is unlocked on this device.
-    const due = H.followUpsDue();
-    if (due) html += `<div class="banner info hub-due" data-act="tab" data-tab="hub" data-h="view" data-v="parents" role="button" tabindex="0">📞 ${due} parent follow-up${due > 1 ? 's' : ''} due · open in Assessment ›</div>`;
   }
   const entries = d < t ? E.pastDay(st, d) : (pl.days[d] || []);
   if (!entries.length) return html + `<div class="empty">No blocks on this day's timetable.</div>`;
@@ -1676,13 +1669,13 @@ function supplySheet(date) {
       <textarea rows="3" data-chg="supplyNotes" placeholder="Attendance on the board account. Science bins are in the back cupboard…">${esc(st.supply.notes)}</textarea></label>
     <p class="small muted">Weekly duties can live in a Break block's notes (tap + Note on it in Today), so they show up every time. No student names here.</p>
     <div class="actions">
-      <button class="btn primary full" data-act="spShare" ${dates.length ? '' : 'disabled'}>Share supply plan link</button>
-      <button class="btn full" data-act="spPage" ${dates.length ? '' : 'disabled'}>🖨 One page a day to print${S.currentUser() ? ', with QR code' : ''}</button>
+      <button class="btn primary full" data-act="spShare" ${dates.length ? '' : 'disabled'}>📤 Share with supply</button>
+      <button class="btn full" data-act="spPage" ${dates.length ? '' : 'disabled'}>🖨 Print, one page a day${S.currentUser() ? ', with QR code' : ''}</button>
       <button class="btn" data-act="spCopy" ${dates.length ? '' : 'disabled'}>Copy as text</button>
-      <button class="btn" data-act="spOpen" ${dates.length ? '' : 'disabled'}>Open or print</button>
+      <button class="btn" data-act="spOpen" ${dates.length ? '' : 'disabled'}>Open the plan</button>
       <button class="btn ghost full" data-act="closeSheet">Done</button>
     </div>
-    <p class="small muted">${S.currentUser() ? 'The QR code opens the full plan with files, and follows your changes until that day starts. Anyone who has the page can open it.' : 'Sign in to sync (Settings) to get a QR code on the printed page.'}</p>`);
+    <p class="small muted">${S.currentUser() ? 'Share gives you a link to text or email and a QR code to scan. Both follow your changes until that day starts. Anyone who has the link can open it.' : 'Sign in to sync (Settings) to get a short link and a QR code that follow your changes.'}</p>`);
 }
 
 // ---------------- the printed supply plan: one page a day ----------------
@@ -1693,14 +1686,56 @@ async function supplyPage() {
   closeSheet(); render(); window.scrollTo(0, 0);
   if (!page.busy) return;
   try {
-    const prints = { ...(st.supply.prints || {}) }, key = dates.join(',');
-    const p = prints[key] ||= { id: E.uid() + E.uid(), dates };
-    await Promise.race([S.publishShare(p.id, D.supplySnapshot(st, dates)), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 10000))]);
-    st.supply.prints = prints; st.updatedAt = Date.now(); saveLocal(); remember(); syncOut();
-    page.qr = qrSvg(`${location.origin}${location.pathname}?s=${p.id}`);
+    page.url = await printShare(dates);
+    page.qr = qrSvg(page.url);
   } catch (e) { console.error(e); page.err = 'The QR code couldn’t be made. Check the internet connection and try again, or print without it.'; }
   page.busy = false;
   if (ui.supplyPage === page) render();
+}
+// One short link for the chosen days, the same one the printed QR code opens. It follows the plan until the
+// first day starts and stops working about a week after the last (needs sync).
+const shareUrl = id => `${location.origin}${location.pathname}?s=${id}`;
+async function printShare(dates) {
+  const prints = { ...(st.supply.prints || {}) }, key = dates.join(',');
+  const fresh = !prints[key];
+  const p = prints[key] ||= { id: E.uid() + E.uid(), dates };
+  await Promise.race([S.publishShare(p.id, D.supplySnapshot(st, dates)), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 10000))]);
+  if (fresh) { st.supply.prints = prints; st.updatedAt = Date.now(); saveLocal(); remember(); syncOut(); }
+  return shareUrl(p.id);
+}
+// 📤 Share with supply: one place with the link to copy or send, and its QR code to scan.
+let shareSeq = 0;
+async function shareWithSupply() {
+  const dates = supplyDates(); if (!dates.length) return;
+  const days = dates.map(d => E.fmtDate(d)).join(', '), seq = ++shareSeq;
+  if (!S.currentUser()) return showShare({ url: await supplyUrl(D.supplySnapshot(st, dates)), days, live: false });
+  openSheet(`<h2>Share with the supply teacher</h2><p class="muted">Making the link for ${esc(days)}…</p>`);
+  try {
+    const url = await printShare(dates);
+    if (seq === shareSeq && sheet().open) showShare({ url, days, live: true });
+  } catch (e) {
+    console.error(e);
+    if (seq === shareSeq && sheet().open) openSheet(`<h2>Share with the supply teacher</h2>
+      <div class="banner bad">The link couldn’t be made. Check the internet connection and try again.</div>
+      <div class="actions"><button class="btn primary full" data-act="spShare">Try again</button>
+      <button class="btn full" data-act="spCopy">Copy the plan as text instead</button>
+      <button class="btn ghost full" data-act="closeSheet">Close</button></div>`);
+  }
+}
+function showShare({ url, days, live }) {
+  ui.share = { url, days };
+  const qr = live ? qrSvg(url) : '';
+  openSheet(`<h2>Share with the supply teacher</h2>
+    <p class="small muted">${esc(days)}</p>
+    ${qr ? `<div class="share-qr">${qr}<span>They can scan this with a phone camera.</span></div>` : ''}
+    <label class="field">Link<input class="input" id="shareUrl" readonly value="${esc(url)}"></label>
+    <div class="actions">
+      <button class="btn primary full" data-act="shareCopy">Copy link</button>
+      ${navigator.share ? '<button class="btn full" data-act="shareSend">Send in a text or email…</button>' : ''}
+      <button class="btn full" data-act="spPage">🖨 Print, one page a day${live ? ', with this QR code' : ''}</button>
+      <button class="btn ghost full" data-act="closeSheet">Done</button>
+    </div>
+    <p class="small muted">${live ? 'The link and QR code follow your changes until that day starts, and stop working about a week after. Anyone who has the link can open it, so keep student names out.' : 'This link holds the plan as it is now, so make a new one if plans change. Sign in to sync (Settings) for a short link and a QR code that follow your changes.'}</p>`);
 }
 // Codes for days more than a week ago stop working: checked each time the app opens signed in.
 async function dropOldPrints() {
@@ -1711,7 +1746,7 @@ async function dropOldPrints() {
   }
 }
 function viewSupplyPage() {
-  const { dates, qr, busy, err } = ui.supplyPage, snap = D.supplySnapshot(st, dates);
+  const { dates, qr, url, busy, err } = ui.supplyPage, snap = D.supplySnapshot(st, dates);
   const line = (lab, v) => v ? `<div><b>${lab}</b> ${esc(v)}</div>` : '';
   const row = b => {
     const time = `<td class="sp1-time">${esc(b.time)}</td>`;
@@ -1726,7 +1761,7 @@ function viewSupplyPage() {
     <div class="ws-wrap">${snap.days.map(d => `<section class="sp1 paper"><header><div class="grow"><h2>Supply plan · Grade 8</h2>
       <div class="sp1-date">${esc(E.fmtDate(d.date, true))}${d.cycle && d.dayKey ? ` · Day ${esc(d.dayKey)}` : ''}</div>
       ${d.note ? `<div class="sp1-note"><b>Today:</b> ${esc(d.note)}</div>` : ''}${snap.notes ? `<div class="sp1-note"><b>Every day:</b> ${esc(snap.notes)}</div>` : ''}</div>
-      ${qr ? `<div class="sp1-qr">${qr}<span>Scan for all steps and files</span></div>` : ''}</header>
+      ${qr ? `<div class="sp1-qr">${qr}<span>Plans can change. Scan for the latest, with all steps and files.</span><span class="sp1-url">${esc(url)}</span></div>` : ''}</header>
       <table>${d.blocks.map(row).join('')}</table><p class="sp1-cut" hidden>${qr ? 'Some text is shortened to fit. Scan the code for all of it.' : 'Some text is shortened to fit this page.'}</p></section>`).join('')}</div>`;
 }
 // Make each day fit one letter page: smaller type first, then fewer lines of steps and notes.
@@ -1851,7 +1886,15 @@ const A = {
   supplyCopyText: async () => { if (await copyText(D.supplyText(renderSupply.snap))) toast('Copied. Paste it anywhere.'); else toast('Could not copy on this device. Use Print instead.'); },
   daySheet: () => { ui.daySheet = !ui.daySheet; render(); window.scrollTo(0, 0); },
   supplySheet: d => supplySheet(d.date || ui.date),
-  spShare: () => makeSupplyLink(D.supplySnapshot(st, supplyDates())).catch(e => toast('Could not make the link: ' + e.message)),
+  spShare: () => shareWithSupply().catch(e => toast('Could not make the link: ' + e.message)),
+  shareCopy: async () => {
+    if (await copyText(ui.share.url)) return toast('Link copied. Paste it into a text, an email or the supply request.');
+    const box = $('#shareUrl'); box?.focus(); box?.select(); toast('Press and hold the link to copy it.');
+  },
+  shareSend: async () => {
+    try { await navigator.share({ title: 'Supply plan', text: `Supply plan for ${ui.share.days}`, url: ui.share.url }); }
+    catch (e) { if (e.name !== 'AbortError') toast('Could not open sharing on this device. Use Copy link instead.'); }
+  },
   spCopy: async () => { if (await copyText(D.supplyText(D.supplySnapshot(st, supplyDates())))) toast('Supply plan copied as text. Paste it into an email or the supply request.'); else toast('Could not copy on this device. Use Share instead.'); },
   spOpen: async () => { window.open(await supplyUrl(D.supplySnapshot(st, supplyDates())), '_blank'); },
   spPage: () => supplyPage(),
@@ -2127,7 +2170,7 @@ const A = {
   sheetSync: () => syncSheet(),
   signIn: () => authDo(S.signIn), signUp: () => authDo(S.signUp),
   resetPw: async () => { try { await S.resetPw($('#email').value.trim()); toast('Password reset email sent.'); } catch (e) { toast(e.message); } },
-  signOut: async () => { await H.lock(); await S.signOut(); syncState = 'signed-out'; render(); },
+  signOut: async () => { await S.signOut(); syncState = 'signed-out'; render(); },
 };
 async function authDo(fn) {
   const email = $('#email').value.trim(), pw = $('#pw').value;
@@ -2305,7 +2348,7 @@ document.addEventListener('pointercancel', e => endDrag(e, true));
 document.addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
-  if (document.body.classList.contains('supply') || ui.tab === 'hub') return;
+  if (document.body.classList.contains('supply')) return;
   e.preventDefault(); undo();
 });
 
@@ -2325,9 +2368,6 @@ async function start() {
     return;
   }
   $('#tabs').hidden = false;
-  // Teacher hub: its own locked data, never part of the plan, supply plans or the plan backup.
-  H.init({ render, header: () => { if (ui.tab === 'hub') renderHeader(); }, toast, active: () => ui.tab === 'hub',
-    renderOther: () => { const a = document.activeElement; if (ui.tab !== 'hub' && !(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) render(); } });
   remember();
   render();
   if (S.configured()) {
